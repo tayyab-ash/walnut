@@ -149,6 +149,14 @@ xcodebuild -project Walnut.xcodeproj -scheme Walnut -destination 'platform=macOS
 
 The large-archive test is skipped unless there is a file named `walnut-big.zip` or `walnut-big.7z` (password `walnut`) in `~/Library/Containers/app.walnut.Walnut/Data/tmp`.
 
+## License
+
+Walnut's own code is under the [MIT License](LICENSE). These parts are not:
+
+- `Vendor/7zip-bridge` is under the GNU LGPL 2.1 or later, like 7-Zip itself.
+- `Vendor/patches` follow the license of the library they change.
+- The test samples named `la-…` come from libarchive and are under its license.
+
 ## Third-party software
 
 | Component | Version | License | How it's used |
