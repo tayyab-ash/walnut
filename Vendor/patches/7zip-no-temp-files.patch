@@ -1,0 +1,12 @@
+--- a/CPP/7zip/Common/InOutTempBuffer.h
++++ b/CPP/7zip/Common/InOutTempBuffer.h
+@@ -4,7 +4,8 @@
+ #define ZIP7_INC_IN_OUT_TEMP_BUFFER_H
+ 
+ // #ifdef _WIN32
+-#define USE_InOutTempBuffer_FILE
++// Walnut: keep this data in memory. It can be unencrypted.
++// #define USE_InOutTempBuffer_FILE
+ // #endif
+ 
+ #ifdef USE_InOutTempBuffer_FILE

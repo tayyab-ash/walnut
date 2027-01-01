@@ -1,0 +1,161 @@
+# Walnut
+
+A small macOS app that extracts and creates archives. Drop an archive on the window or the Dock icon, or open it from Finder, and its contents appear in a new folder next to it. Drop anything else, and Walnut offers to compress it.
+
+## Build
+
+You need a Mac with Xcode 16 or later. Nothing else has to be installed.
+
+1. Build the bundled libraries. These download the pinned sources, check their SHA-256, and take about a minute. You only need to do it once.
+
+   ```bash
+   Scripts/build-libarchive.sh
+   Scripts/build-7zip.sh
+   ```
+
+2. Open `Walnut.xcodeproj` and run, or build from the command line:
+
+   ```bash
+   xcodebuild -project Walnut.xcodeproj -scheme Walnut -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build build
+   ```
+
+   The app ends up in `build/Build/Products/Release/Walnut.app`. It is universal (Apple Silicon and Intel) and runs on macOS 13 or later.
+
+### Signing
+
+The project signs for local use only ("ad hoc"). To share the app, set your team and a Developer ID certificate on the Walnut target, remove the `--options=runtime` signing flag (Xcode adds Hardened Runtime itself once there is a real certificate), then archive and notarize. Before building a version to share, run `Scripts/build-7zip.sh --shared` (see [7-Zip and the LGPL](#7-zip-and-the-lgpl)). Change the placeholder bundle ID `app.walnut.Walnut` first: saved permissions and settings are tied to it.
+
+## Using it
+
+- **Make Walnut the default:** in Finder, select an archive, choose File > Get Info, pick Walnut under "Open with", then click Change All. Walnut never takes over a file type by itself.
+- **Folder permission:** macOS doesn't let a sandboxed app write next to a file just because you opened it. Walnut asks once per folder and remembers. Allowing a parent folder covers everything inside it.
+- **Compress from Finder:** right-click files or folders and choose Compress with Walnut…, which can be under Services or Quick Actions. If it's missing, move Walnut to Applications and open it once, then check System Settings > Keyboard > Keyboard Shortcuts > Services > Files and Folders.
+- **What a drop does:** files with an archive extension are extracted. Folders, other files, and mixes of both open the New Archive window. Documents such as `.docx` are ZIP files inside, but are compressed like any other file.
+- **Keyboard:** ⌘O open, ⌘N new archive, ⌘R show in Finder, ⌘. cancel, ⌘K clear finished, ⌘, settings, ⌘? help.
+
+## Settings
+
+Everything starts off, or set to how macOS and Walnut normally behave.
+
+| Setting | What it does |
+|---|---|
+| Theme | System follows macOS. Light and Dark apply to Walnut only |
+| Show the result in Finder | Opens Finder at the new folder or archive |
+| Play a sound when everything is finished | One sound for the whole list |
+| Quit when everything is finished | Handy with double-clicked archives. Walnut stays open if anything failed, was cancelled, or needs reading |
+| Allowed folders: Forget All | Withdraws every folder permission. macOS asks again next time |
+| Extract to | Next to the archive, or always in one folder |
+| Skip the extra folder when it isn't needed | An archive that holds just one folder gives you that folder, not a folder inside a folder |
+| Move the archive to the Trash afterwards | Only if everything was extracted |
+| Format | What the New Archive window starts with. It also remembers the last one used |
+| Compression | Fast, Normal or Smallest. In a test with 273 MB of source code, 7z took 4, 11 and 41 seconds and made 27, 17 and 16 MB |
+
+## Extracting
+
+| Format | Extracts | With a password |
+|---|---|---|
+| ZIP | Yes | Yes: classic ZipCrypto and WinZip AES |
+| 7z | Yes | Yes, including encrypted file names |
+| RAR4, RAR5 | Yes, including solid archives | Yes, including encrypted file names |
+| ISO | ISO 9660, with Joliet and Rock Ridge names | n/a |
+| TAR, TAR.GZ | Yes | n/a |
+
+Walnut tries libarchive first. If that can't handle a 7z or RAR archive, 7-Zip takes over.
+
+## Creating
+
+| Format | Password | Notes |
+|---|---|---|
+| ZIP | AES-256. File names stay visible | Without a password, opens anywhere |
+| 7z | AES-256. Can also hide the file names | Usually the smallest, but slowest to create |
+| TAR.GZ | No | Common on Linux |
+
+- RAR can't be created. Its license allows that only to the makers of WinRAR.
+- **ZIPs with a password may not open in Finder.** macOS's own `ditto` tool rejects AES in ZIP files; Walnut, 7-Zip and similar apps open them. Walnut doesn't offer the older ZIP encryption, because it is easy to break.
+- The archive is built in a hidden folder and moved into place when it's complete. If the name is taken, it becomes "Name 2". Nothing is ever replaced.
+- `.DS_Store` files are left out. So are links that lead outside the archive, pipes and sockets, and Walnut says how many. Archives with such links would be refused when opened again.
+- File owners, extended attributes, Finder tags and resource forks aren't stored.
+- Creating a 7z can use about 1 GB of memory, and less on Macs with less than 16 GB or with Fast compression.
+
+## Known limits
+
+- 7z and RAR4 don't record whether a password is right. If decrypting fails twice with the same password, Walnut says that either the password is wrong or the archive is damaged.
+- Split archives (`.part1.rar`, `.001`, `.z01`) are recognised but not extracted.
+- ISO images that keep their files only in UDF, such as Windows installers, are recognised but not extracted. Finder can open those.
+- ZIPs that use less common methods, such as Zstandard, aren't supported.
+- Plain `.gz` files that don't contain a TAR aren't supported.
+- TAR and ISO store no checksums for file contents, so Walnut can't notice damage inside a file in those formats. It does notice truncation, and damage anywhere in a TAR.GZ.
+- Resource forks, extended attributes, ACLs and file flags stored in an archive are dropped. `__MACOSX` folders in ZIPs are left out.
+- On disks without hard links, such as exFAT, hard links become separate copies.
+- Quarantine: every extracted item keeps the "downloaded" flag and the original event ID, but macOS replaces the name of the downloading app (such as Safari) and the time with Walnut's. A sandboxed app can't change that.
+
+## Safety
+
+Every archive is treated as hostile.
+
+- Absolute paths, `..`, and links that lead outside the new folder make the whole extraction fail. Nothing is kept.
+- Files are written to a hidden `.walnut-extract-…` folder on the same disk, then renamed into place. The rename can't replace an existing item. Failed and cancelled extractions are deleted. Leftovers from a crash are removed the next time you extract into that folder.
+- Symlinks are created last, so nothing is ever written through one. Each is then followed step by step to check where it really leads.
+- Walnut stops to ask when the output passes 2 GB and is more than 20 times the size of the archive, or passes 500,000 items. It measures real output, not what the archive claims. It always leaves 256 MB free.
+- setuid, setgid and write access for other users are removed. Devices and pipes are skipped.
+- Passwords are kept in memory only while an archive is being extracted. They are never logged or saved.
+- App Sandbox and Hardened Runtime are on. Walnut has no network access.
+
+## Code
+
+- `Packages/WalnutCore`: the engine. `CreationTask` makes archives, and `ExtractionTask` opens them. `ArchiveExtractor` is the protocol for decoders. A decoder only reads entries and passes them to `StagingArea`, which does all the checking and writing, so every decoder gets the same protection. They are tried in the order of the `extractors` list in `ExtractionTask`.
+- `App`: the SwiftUI app, queue, settings, folder permissions, and the About and Help windows.
+- `Vendor`: pinned versions, licenses, two patches, and `7zip-bridge`, the C interface to 7-Zip.
+
+### The patches
+
+`Vendor/patches/libarchive-rar5-stored-checksum.patch` fixes a bug in libarchive 3.8.12: it doesn't check the checksum of uncompressed files in RAR5 archives, so damage goes unnoticed. Remove the patch once a release includes a fix. `FormatTests.testDamaged` will fail if it's still needed.
+
+`Vendor/patches/7zip-no-temp-files.patch` makes 7-Zip keep intermediate data in memory. Otherwise it can write unencrypted data to a temporary file while creating an archive with a password.
+
+### 7-Zip and the LGPL
+
+Only 7-Zip's 7z and RAR readers and its 7z writer are built. By default they are linked into the app, which is fine for your own use.
+
+7-Zip is under the GNU LGPL, which has conditions when you give the app to others. This is a summary, not legal advice:
+
+- Let users replace the library. `Scripts/build-7zip.sh --shared` builds it as a separate `SevenZip.framework` inside the app. This needs a Developer ID, because Hardened Runtime only loads libraries signed by the same team. An ad hoc signed Release build with the shared version won't launch.
+- Offer the source of the 7-Zip version you ship, including `Vendor/7zip-bridge` and the build script.
+- Keep the license texts and the notice in the About window.
+
+Its RAR code is based on unRAR and may not be used to develop a RAR (WinRAR) compatible archiver.
+
+To update a library, change its version, URL and checksum in `Vendor/versions.env`, then run the build script and the tests.
+
+## Testing
+
+Engine tests, outside the sandbox:
+
+```bash
+swift test --package-path Packages/WalnutCore --parallel
+```
+
+Set `WALNUT_TEST_DIR` to a folder on another disk to run them there. On exFAT, tests that check Unix permissions or use a pipe fail, because exFAT has neither. Use a disk of at least 1 GB.
+
+App, sandbox and interface tests, inside the real sandboxed app:
+
+```bash
+xcodebuild -project Walnut.xcodeproj -scheme Walnut -destination 'platform=macOS' test
+```
+
+`Scripts/make-fixtures.py` recreates the test archives (run `Scripts/build-libarchive.sh` first). It makes everything except the samples named `la-…`, which come from libarchive's own test suite. The encrypted 7z files named `enc-…` are only remade if `SEVENZZ` points to 7-Zip's command-line tool.
+
+`MutationTests` feeds scrambled archives to both decoders. Set `WALNUT_MUTATIONS=2000` for a longer run after updating a library.
+
+The large-archive test is skipped unless there is a file named `walnut-big.zip` or `walnut-big.7z` (password `walnut`) in `~/Library/Containers/app.walnut.Walnut/Data/tmp`.
+
+## Third-party software
+
+| Component | Version | License | How it's used |
+|---|---|---|---|
+| [libarchive](https://libarchive.org) | 3.8.12, with one patch | BSD 2-clause, some files under other permissive terms | Built into the app |
+| [liblzma, from XZ Utils](https://tukaani.org/xz/) | 5.8.5 | BSD Zero Clause | Built into the app, for 7z and ZIP |
+| [7-Zip](https://www.7-zip.org) | 26.07 with one patch, 7z and RAR only | GNU LGPL 2.1 or later, with the unRAR restriction for RAR code | Built into the app, or a separate framework |
+| zlib, bzip2, libiconv, CommonCrypto | Part of macOS | | Used from the system |
+
+Full license texts are in `Vendor/licenses` and inside the app, in `Contents/Resources/licenses`. The RAR and 7z test samples are covered by libarchive's license and aren't part of the app.

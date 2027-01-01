@@ -1,0 +1,9 @@
+.DS_Store
+.build/
+Vendor/.build/
+# Built by Scripts/build-libarchive.sh
+Packages/WalnutCore/Frameworks/
+xcuserdata/
+DerivedData/
+__pycache__/
+build/

@@ -1,0 +1,162 @@
+import SwiftUI
+
+@main
+struct WalnutApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var queue = JobQueue.shared
+    @State private var selection: ArchiveJob.ID?
+
+    var body: some Scene {
+        Window("Walnut", id: "main") {
+            ContentView(queue: queue, selection: $selection)
+        }
+        .defaultSize(width: 460, height: 380)
+        .windowResizability(.contentMinSize)
+        .commands {
+            WindowCommands()
+            CommandGroup(replacing: .newItem) {
+                Button("Open…") { OpenPanel.chooseArchives(for: queue) }
+                    .keyboardShortcut("o")
+                Button("New Archive…") { OpenPanel.chooseFiles(for: queue) }
+                    .keyboardShortcut("n")
+            }
+            CommandGroup(after: .newItem) {
+                Divider()
+                Button("Show in Finder") { selected?.showInFinder() }
+                    .keyboardShortcut("r")
+                    .disabled(selected?.resultItem == nil)
+                Button("Cancel") { selected?.cancel() }
+                    .keyboardShortcut(".")
+                    .disabled(selected?.isDone ?? true)
+                Button("Clear Finished") { queue.clearFinished() }
+                    .keyboardShortcut("k")
+                    .disabled(!queue.hasFinished)
+            }
+        }
+
+        Window("About Walnut", id: "about") { AboutView() }
+            .windowResizability(.contentSize)
+            .commandsRemoved()   // or it would also be listed in the Window menu
+
+        Window("Walnut Help", id: "help") { HelpView() }
+            .windowResizability(.contentSize)
+            .commandsRemoved()
+
+        Settings { SettingsView() }
+    }
+
+    /// The selected archive, or the only one.
+    private var selected: ArchiveJob? {
+        queue.jobs.first { $0.id == selection } ?? (queue.jobs.count == 1 ? queue.jobs.first : nil)
+    }
+}
+
+/// The commands that open windows. Also passes SwiftUI's way of doing that on
+/// to the app delegate, because commands exist even when the app was started
+/// without any window.
+private struct WindowCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        let _ = AppDelegate.openMainWindow = { openWindow(id: "main") }
+        CommandGroup(replacing: .appInfo) {
+            Button("About Walnut") { openWindow(id: "about") }
+        }
+        CommandGroup(replacing: .help) {
+            Button("Walnut Help") { openWindow(id: "help") }
+                .keyboardShortcut("?")
+        }
+    }
+}
+
+@MainActor
+enum OpenPanel {
+    static func chooseArchives(for queue: JobQueue) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.message = "Choose archives to extract"
+        panel.prompt = "Extract"
+        panel.begin { response in
+            if response == .OK { queue.add(panel.urls) }
+        }
+    }
+}
+
+extension OpenPanel {
+    static func chooseFiles(for queue: JobQueue) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.message = "Choose files and folders to put in a new archive"
+        panel.prompt = "Choose"
+        panel.begin { response in
+            if response == .OK { queue.compress(panel.urls) }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor static var openMainWindow: (() -> Void)?
+
+    /// macOS opens no window when it starts Walnut only to run a service.
+    @MainActor private func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.contains("main") == true && ($0.isVisible || $0.isMiniaturized) }) {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            Self.openMainWindow?()
+        }
+    }
+
+    /// Before any window appears, so that it doesn't flash in the wrong theme.
+    @MainActor func applicationWillFinishLaunching(_ notification: Notification) {
+        Theme.saved.apply()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
+    }
+
+    /// "Compress with Walnut…" in Finder's right-click menu. Info.plist refers
+    /// to this method by name.
+    @MainActor @objc func compressItems(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard !urls.isEmpty else {
+            error.pointee = "Walnut couldn’t read the selected items."
+            return
+        }
+        // Always compress here, even archives: that's what the menu says.
+        JobQueue.shared.compress(urls)
+        showMainWindow()
+    }
+
+    /// Files double-clicked in Finder, chosen with Open With, or dropped on the Dock icon.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        JobQueue.shared.open(urls)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let queue = JobQueue.shared
+        guard queue.hasUnfinished else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Stop and quit?"
+        alert.informativeText = "Walnut is still working. Anything unfinished will be removed. Your original files won’t be changed."
+        alert.addButton(withTitle: "Keep Working")
+        alert.addButton(withTitle: "Stop and Quit")
+        guard alert.runModal() == .alertSecondButtonReturn else {
+            // The window may have been closed to get here.
+            showMainWindow()
+            return .terminateCancel
+        }
+        queue.cancelAll()
+        // Give each one a moment to delete its temporary folder.
+        Task { @MainActor in
+            for _ in 0..<200 where queue.hasUnfinished { try? await Task.sleep(nanoseconds: 50_000_000) }
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}

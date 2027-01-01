@@ -1,0 +1,17 @@
+--- a/libarchive/archive_read_support_format_rar5.c
++++ b/libarchive/archive_read_support_format_rar5.c
+@@ -4338,6 +4338,14 @@
+ 
+ 	to_read = rar5_min(rar5->file.bytes_remaining, 64 * 1024);
+ 	if(to_read == 0) {
++		/* Stored entries never reach the finalization step in
++		 * rar5_read_data(), because they do not advance
++		 * last_write_ptr. Verify their checksum here instead. */
++		if(rar5->file.service == 0) {
++			int ret = verify_global_checksums(a);
++			if(ret != ARCHIVE_OK)
++				return ret;
++		}
+ 		return ARCHIVE_EOF;
+ 	}
+ 
