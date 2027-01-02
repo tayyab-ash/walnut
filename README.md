@@ -3,6 +3,8 @@
   <img src="Resources/Logo/logo-light.png" alt="Walnut" width="236">
 </picture>
 
+**[walnutmac.tayyabx.com](https://walnutmac.tayyabx.com)**
+
 A small macOS app that extracts and creates archives. Drop an archive on the window or the Dock icon, or open it from Finder, and its contents appear in a new folder next to it. Drop anything else, and Walnut offers to compress it.
 
 ## Install
@@ -13,7 +15,7 @@ With [Homebrew](https://brew.sh):
 brew install --cask tayyab-ash/tap/walnut
 ```
 
-Or download `Walnut-<version>.pkg` from the [releases page](https://github.com/tayyab-ash/walnut/releases/latest) and open it. Apple hasn't checked Walnut, so macOS stops the installer until you allow it. Click Done, go to System Settings > Privacy & Security, scroll down and click Open Anyway.
+Or download it from the [website](https://walnutmac.tayyabx.com) or the [releases page](https://github.com/tayyab-ash/walnut/releases/latest), and open the `.pkg` file. Apple hasn't checked Walnut, so macOS stops the installer until you allow it. Click Done, go to System Settings > Privacy & Security, scroll down and click Open Anyway.
 
 Walnut needs macOS 13 or later. It never goes online, so it can't tell you about new versions. Homebrew can, with `brew upgrade`. What's new is in the [changelog](CHANGELOG.md).
 
