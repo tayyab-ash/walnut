@@ -18,9 +18,23 @@ final class JobQueue: ObservableObject {
     /// Held while working, so the Mac doesn't go to sleep halfway.
     private var activity: NSObjectProtocol?
     private var wasUnfinished = false
+    /// True when Finder started Walnut, by opening an archive or through the
+    /// Compress with Walnut service. Walnut then does that job and goes away,
+    /// unless the user starts using the window.
+    var wasStartedFromFinder = false
     /// Replaceable for tests.
-    var playSound: () -> Void = { NSSound(named: "Glass")?.play() }
+    var playSound: () -> Void = {
+        // Loading it can take half a second, so not on the main thread.
+        DispatchQueue.global(qos: .userInitiated).async { NSSound(named: "Glass")?.play() }
+    }
+    var hide: (Bool) -> Void = { $0 ? NSApp.hide(nil) : NSApp.unhide(nil) }
     var quit: () -> Void = { NSApp.terminate(nil) }
+    var hasOtherWindows: () -> Bool = {
+        // Settings, About or Help: the user is doing something else here.
+        NSApp.windows.contains {
+            $0.isVisible && $0.styleMask.contains(.titled) && !$0.isSheet && $0.identifier?.rawValue.contains("main") != true
+        }
+    }
 
     init(access: FolderAccess? = nil, settings: @escaping () -> ExtractionSettings = { ExtractionSettings(defaults: .standard) }) {
         self.access = access ?? .shared
@@ -83,23 +97,40 @@ final class JobQueue: ObservableObject {
         wasUnfinished = false
         let settings = settings()
         if settings.playsSound, jobs.contains(where: { $0.status != .cancelled }) { playSound() }
-        guard settings.quitsWhenDone, everythingWentWell else { return }
-        // Long enough to see that it worked, or to drop something else.
-        Task {
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            if !hasUnfinished, everythingWentWell, self.settings().quitsWhenDone { quit() }
+        guard shouldQuit else { return }
+        // Just long enough to see that it worked.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [self] in
+            guard shouldQuit else { return }
+            guard settings.playsSound else { return quit() }
+            // The sound stops when the app does, so only look closed until it's over.
+            hide(true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
+                if shouldQuit { quit() } else { hide(false) }
+            }
         }
     }
 
-    /// Nothing failed, was cancelled, or has a note the user should read.
-    private var everythingWentWell: Bool {
-        draft == nil && !jobs.isEmpty && jobs.allSatisfy { $0.resultItem != nil && $0.note == nil }
+    private var shouldQuit: Bool {
+        wasStartedFromFinder && !settings().staysOpen && !hasUnfinished && draft == nil && !hasOtherWindows()
+            // Nothing failed or has a note that the user should read.
+            && jobs.allSatisfy { $0.status == .cancelled || ($0.resultItem != nil && $0.note == nil) }
+    }
+
+    /// The user is working in the window, so it shouldn't close by itself.
+    func userTookOver() { wasStartedFromFinder = false }
+
+    /// The New Archive window closed. If that was Cancel, and Finder started
+    /// Walnut for it, there is nothing left to do.
+    func draftClosed() {
+        if shouldQuit { quit() }
     }
 
     func remove(_ job: ArchiveJob) {
         guard job.isDone else { return }
         jobs.removeAll { $0.id == job.id }
         observers[job.id] = nil
+        // Don't leave an empty window behind.
+        if jobs.isEmpty, shouldQuit { quit() }
     }
 
     func clearFinished() { jobs.filter(\.isDone).forEach(remove) }

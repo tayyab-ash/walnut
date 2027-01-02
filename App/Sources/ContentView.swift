@@ -31,7 +31,7 @@ struct ContentView: View {
         }
         .frame(minWidth: 400, minHeight: 300)
         .onDrop(of: [.fileURL], isTargeted: $isTargeted, perform: drop)
-        .sheet(item: $queue.draft) { draft in
+        .sheet(item: $queue.draft, onDismiss: queue.draftClosed) { draft in
             NewArchiveView(draft: draft) { queue.create($0) }
         }
     }
@@ -88,7 +88,10 @@ struct ContentView: View {
         }
         group.notify(queue: .main) {
             let urls = lock.withLock { found.sorted { $0.0 < $1.0 }.map(\.1) }
-            MainActor.assumeIsolatedCompat { queue.open(urls) }
+            MainActor.assumeIsolatedCompat {
+                queue.userTookOver()
+                queue.open(urls)
+            }
         }
         return !files.isEmpty
     }

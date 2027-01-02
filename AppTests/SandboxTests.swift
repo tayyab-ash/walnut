@@ -146,14 +146,18 @@ final class SandboxTests: AppTestCase {
     func testSoundAndQuit() async throws {
         var settings = ExtractionSettings()
         settings.playsSound = true
-        settings.quitsWhenDone = true
         var sounds = 0, quits = 0
         let queue = JobQueue(settings: { settings })
+        queue.wasStartedFromFinder = true
         queue.playSound = { sounds += 1 }
         queue.quit = { quits += 1 }
+        var hidden: [Bool] = []
+        queue.hide = { hidden.append($0) }
+        queue.hasOtherWindows = { false }
         queue.add([try makeZip("one.zip"), try makeZip("two.zip"), try makeZip("three.zip")])
         try await wait { quits == 1 }
         XCTAssertEqual(sounds, 1, "one sound for the whole batch")
+        XCTAssertEqual(hidden, [true], "the window goes before the sound is over")
         XCTAssertFalse(queue.keepsMacAwake)
 
         // A failure stays on screen.
@@ -164,6 +168,84 @@ final class SandboxTests: AppTestCase {
         try await Task.sleep(nanoseconds: 1_600_000_000)
         XCTAssertEqual(quits, 1)
         XCTAssertEqual(sounds, 2)
+    }
+
+    private func finderQueue(_ quits: @escaping () -> Void) -> JobQueue {
+        let queue = JobQueue(settings: { ExtractionSettings() })
+        queue.wasStartedFromFinder = true
+        queue.quit = quits
+        queue.hasOtherWindows = { false }
+        return queue
+    }
+
+    func testClosesByItselfAfterAJobFromFinder() async throws {
+        var quits = 0
+        let opened = finderQueue { quits += 1 }
+        opened.add([try makeZip("one.zip")])
+        try await wait { quits == 1 }
+
+        let created = finderQueue { quits += 1 }
+        created.compress([folder.appendingPathComponent("one.zip")])
+        XCTAssertEqual(quits, 1, "not while the New Archive window is open")
+        created.create(NewArchive(items: [folder.appendingPathComponent("one.zip")], name: "New", folder: folder, options: ArchiveOptions(format: .zip)))
+        created.draft = nil
+        created.draftClosed()
+        XCTAssertEqual(quits, 1, "not while working")
+        try await wait { quits == 2 }
+
+        // Cancelling the New Archive window leaves nothing to do.
+        let cancelled = finderQueue { quits += 1 }
+        cancelled.compress([folder])
+        cancelled.draft = nil
+        cancelled.draftClosed()
+        XCTAssertEqual(quits, 3)
+    }
+
+    func testKeepOpenSetting() async throws {
+        var settings = ExtractionSettings()
+        settings.staysOpen = true
+        var quits = 0
+        let queue = JobQueue(settings: { settings })
+        queue.wasStartedFromFinder = true
+        queue.quit = { quits += 1 }
+        queue.hasOtherWindows = { false }
+        queue.add([try makeZip("one.zip")])
+        try await finish(queue)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        queue.clearFinished()
+        queue.draftClosed()
+        XCTAssertEqual(quits, 0)
+    }
+
+    func testStaysOpenWhenThereIsSomethingToReadOrDo() async throws {
+        var quits = 0
+        let bad = folder.appendingPathComponent("bad.zip")
+        try Data("PK\u{3}\u{4}nonsense".utf8).write(to: bad)
+        let failed = finderQueue { quits += 1 }
+        failed.add([bad])
+        try await finish(failed)
+        let locked = finderQueue { quits += 1 }
+        locked.add([try lockedArchive()])
+        try await wait { locked.jobs[0].needsAnswer }
+        let used = finderQueue { quits += 1 }
+        used.userTookOver()
+        used.add([try makeZip("two.zip")])
+        let settingsOpen = finderQueue { quits += 1 }
+        settingsOpen.hasOtherWindows = { true }
+        settingsOpen.add([try makeZip("three.zip")])
+        try await finish(used)
+        try await finish(settingsOpen)
+        try await Task.sleep(nanoseconds: 1_300_000_000)
+        XCTAssertEqual(quits, 0)
+
+        // Removing the last item doesn't leave an empty window.
+        failed.remove(failed.jobs[0])
+        XCTAssertEqual(quits, 1)
+        used.clearFinished()
+        XCTAssertEqual(quits, 1, "the user opened this one, so it stays")
+        // Cancelling the password closes it too.
+        locked.jobs[0].cancel()
+        try await wait { quits == 2 }
     }
 
     func testKeepsTheMacAwakeOnlyWhileWorking() async throws {

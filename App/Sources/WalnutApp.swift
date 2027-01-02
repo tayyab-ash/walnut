@@ -72,6 +72,7 @@ private struct WindowCommands: Commands {
 @MainActor
 enum OpenPanel {
     static func chooseArchives(for queue: JobQueue) {
+        queue.userTookOver()
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
@@ -85,6 +86,7 @@ enum OpenPanel {
 
 extension OpenPanel {
     static func chooseFiles(for queue: JobQueue) {
+        queue.userTookOver()
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
@@ -98,12 +100,19 @@ extension OpenPanel {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor static var openMainWindow: (() -> Void)?
+    // NSApplication.launchIsDefaultUserInfoKey should say whether the user opened
+    // the app, but about one time in seven it's wrong. So go by what happens.
+    private var hasLaunched = false
+
+    @MainActor private var mainWindow: NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue.contains("main") == true && ($0.isVisible || $0.isMiniaturized) }
+    }
 
     /// macOS opens no window when it starts Walnut only to run a service.
     @MainActor private func showMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.contains("main") == true && ($0.isVisible || $0.isMiniaturized) }) {
-            window.makeKeyAndOrderFront(nil)
+        if let mainWindow {
+            mainWindow.makeKeyAndOrderFront(nil)
         } else {
             Self.openMainWindow?()
         }
@@ -114,8 +123,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Theme.saved.apply()
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    @MainActor func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.servicesProvider = self
+        hasLaunched = true
+    }
+
+    /// The Dock icon was clicked while Walnut was open.
+    @MainActor func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        JobQueue.shared.userTookOver()
+        return true
     }
 
     /// "Compress with Walnut…" in Finder's right-click menu. Info.plist refers
@@ -126,13 +142,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             error.pointee = "Walnut couldn’t read the selected items."
             return
         }
+        // macOS opens no window when it starts Walnut only for this.
+        if mainWindow == nil { JobQueue.shared.wasStartedFromFinder = true }
         // Always compress here, even archives: that's what the menu says.
         JobQueue.shared.compress(urls)
         showMainWindow()
     }
 
     /// Files double-clicked in Finder, chosen with Open With, or dropped on the Dock icon.
-    func application(_ application: NSApplication, open urls: [URL]) {
+    @MainActor func application(_ application: NSApplication, open urls: [URL]) {
+        // They come this early only if they are the reason Walnut was started.
+        if !hasLaunched { JobQueue.shared.wasStartedFromFinder = true }
         JobQueue.shared.open(urls)
     }
 

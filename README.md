@@ -46,6 +46,7 @@ The project signs without an Apple Developer ID ("ad hoc"), so macOS warns peopl
 - **Folder permission:** macOS doesn't let a sandboxed app write next to a file just because you opened it. Walnut asks once per folder and remembers. Allowing a parent folder covers everything inside it.
 - **Compress from Finder:** right-click files or folders and choose Compress with Walnut…, which can be under Services or Quick Actions. If it's missing, move Walnut to Applications and open it once, then check System Settings > Keyboard > Keyboard Shortcuts > Services > Files and Folders.
 - **What a drop does:** files with an archive extension are extracted. Folders, other files, and mixes of both open the New Archive window. Documents such as `.docx` are ZIP files inside, but are compressed like any other file.
+- **Closing by itself:** if you start Walnut by double-clicking an archive or with Compress with Walnut, it closes when the job is done. If you open Walnut yourself, or start using its window, it stays open.
 - **Keyboard:** ⌘O open, ⌘N new archive, ⌘R show in Finder, ⌘. cancel, ⌘K clear finished, ⌘, settings, ⌘? help.
 
 ## Settings
@@ -57,7 +58,7 @@ Everything starts off, or set to how macOS and Walnut normally behave.
 | Theme | System follows macOS. Light and Dark apply to Walnut only |
 | Show the result in Finder | Opens Finder at the new folder or archive |
 | Play a sound when everything is finished | One sound for the whole list |
-| Quit when everything is finished | Handy with double-clicked archives. Walnut stays open if anything failed, was cancelled, or needs reading |
+| Keep Walnut open when finished | Stops Walnut from closing by itself after a job you started from Finder. Without it, Walnut still stays open if anything failed or needs reading |
 | Allowed folders: Forget All | Withdraws every folder permission. macOS asks again next time |
 | Extract to | Next to the archive, or always in one folder |
 | Skip the extra folder when it isn't needed | An archive that holds just one folder gives you that folder, not a folder inside a folder |

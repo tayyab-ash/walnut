@@ -2,6 +2,11 @@
 
 Versions are numbered like 1.0.1: the last number for fixes, the middle one for new features, and the first one for big changes.
 
+## 1.0.1 - 2027-01-02
+
+- Double-click an archive, and Walnut closes by itself when it's done. The same goes for Compress with Walnut in Finder. It stays open if something went wrong, if it needs a password, or if you opened Walnut yourself.
+- To stop that, turn on "Keep Walnut open when finished" in Settings. It replaces "Quit when everything is finished".
+
 ## 1.0 - 2027-01-02
 
 The first version.

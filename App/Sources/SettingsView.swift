@@ -29,7 +29,7 @@ struct GeneralSettings: View {
     @AppStorage(Preferences.theme) private var theme = Theme.system
     @AppStorage(Preferences.revealWhenDone) private var revealWhenDone = false
     @AppStorage(Preferences.playsSound) private var playsSound = false
-    @AppStorage(Preferences.quitsWhenDone) private var quitsWhenDone = false
+    @AppStorage(Preferences.staysOpen) private var staysOpen = false
     @State private var allowedFolders = FolderAccess.shared.allowedFolders
 
     var body: some View {
@@ -44,8 +44,8 @@ struct GeneralSettings: View {
             Divider().padding(.vertical, 4)
             Toggle("Show the result in Finder", isOn: $revealWhenDone)
             Toggle("Play a sound when everything is finished", isOn: $playsSound)
-            Toggle("Quit when everything is finished", isOn: $quitsWhenDone)
-            Hint("Walnut stays open if something went wrong, so you can read why.")
+            Toggle("Keep Walnut open when finished", isOn: $staysOpen)
+            Hint("Otherwise Walnut closes by itself after a job you started from Finder, unless something went wrong.")
             Divider().padding(.vertical, 4)
             LabeledContent("Allowed folders:") {
                 VStack(alignment: .leading, spacing: 6) {

@@ -175,7 +175,7 @@ final class InterfaceTests: AppTestCase {
 
     func testSettings() async throws {
         try await show(GeneralSettings().frame(width: 440).fixedSize(), width: 440, height: 330)
-        for text in ["Theme", "Show the result in Finder", "Play a sound", "Quit when everything", "Forget All"] { assertShows(text) }
+        for text in ["Theme", "Show the result in Finder", "Play a sound", "Keep Walnut open when finished", "Forget All"] { assertShows(text) }
         try snapshot("settings-general")
         window.close()
         try await show(ExtractingSettings().frame(width: 440).fixedSize(), width: 440, height: 330)
@@ -234,7 +234,7 @@ final class InterfaceTests: AppTestCase {
         defaults.removePersistentDomain(forName: "walnut-test")
         XCTAssertFalse(ExtractionSettings(defaults: defaults).trashWhenDone)
         let fresh = ExtractionSettings(defaults: defaults)
-        XCTAssertFalse(fresh.revealWhenDone || fresh.skipsSingleFolder || fresh.playsSound || fresh.quitsWhenDone)
+        XCTAssertFalse(fresh.revealWhenDone || fresh.skipsSingleFolder || fresh.playsSound || fresh.staysOpen)
         XCTAssertEqual(fresh.compression, .normal)
         XCTAssertNil(ExtractionSettings(defaults: defaults).fixedFolder)
 

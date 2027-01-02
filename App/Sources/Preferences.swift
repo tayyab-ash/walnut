@@ -12,7 +12,7 @@ enum Preferences {
     static let compression = "compression"
     static let revealWhenDone = "revealWhenDone"
     static let playsSound = "playsSound"
-    static let quitsWhenDone = "quitsWhenDone"
+    static let staysOpen = "staysOpen"
 }
 
 enum Theme: String, CaseIterable {
@@ -41,7 +41,8 @@ struct ExtractionSettings {
     var compression = ArchiveOptions.Compression.normal
     var revealWhenDone = false
     var playsSound = false
-    var quitsWhenDone = false
+    /// Even when Finder started Walnut. Otherwise it then closes by itself.
+    var staysOpen = false
     var limits = ExtractionLimits()
 
     init() {}
@@ -56,6 +57,6 @@ struct ExtractionSettings {
         compression = defaults.string(forKey: Preferences.compression).flatMap(ArchiveOptions.Compression.init) ?? .normal
         revealWhenDone = defaults.bool(forKey: Preferences.revealWhenDone)
         playsSound = defaults.bool(forKey: Preferences.playsSound)
-        quitsWhenDone = defaults.bool(forKey: Preferences.quitsWhenDone)
+        staysOpen = defaults.bool(forKey: Preferences.staysOpen)
     }
 }
