@@ -3,6 +3,9 @@ import Foundation
 /// A hidden folder inside the destination, where results are prepared before
 /// being moved into place. Being on the same volume makes that move a rename.
 final class WorkFolder {
+    /// Thrown when a move would need copying.
+    struct OtherVolume: Error {}
+
     static let prefix = ".walnut-extract-"
     private static let lockName = "lock"
 
@@ -25,12 +28,14 @@ final class WorkFolder {
     deinit { if lockFD >= 0 { close(lockFD) } }
 
     /// Moves a finished item out to the first name that is free. Never replaces anything.
+    /// - Parameter folder: where to, if not the destination.
     /// - Parameter name: gives the name for attempt 1, 2, 3…
-    func move(_ item: URL, isDirectory: Bool, name: (Int) -> String) throws -> URL {
+    func move(_ item: URL, isDirectory: Bool, into folder: URL? = nil, name: (Int) -> String) throws -> URL {
         for number in 1...10_000 {
-            let target = destination.appendingPathComponent(name(number).asFileName)
+            let target = (folder ?? destination).appendingPathComponent(name(number).asFileName)
             if renamex_np(item.path, target.path, UInt32(RENAME_EXCL)) == 0 { return target }
             var code = errno
+            if code == EXDEV { throw OtherVolume() }
             if code == ENOTSUP || code == EINVAL {
                 // No exclusive rename on this volume. Claim the name with a new
                 // empty item, which a plain rename may replace atomically.
@@ -47,6 +52,22 @@ final class WorkFolder {
             guard code == EEXIST || code == ENOTEMPTY else { throw ExtractionError.writing(name(1), errno: code) }
         }
         throw ExtractionError.writing(name(1), errno: EEXIST)
+    }
+
+    /// Moves a finished item out under its own name, and makes sure that it
+    /// keeps the quarantine mark, which the sandbox takes off when renaming.
+    func moveMarked(_ item: URL, into folder: URL? = nil, as newName: String? = nil, quarantine: Quarantine?) throws -> URL {
+        var info = stat()
+        guard lstat(item.path, &info) == 0 else { throw ExtractionError.writing(item.lastPathComponent, errno: errno) }
+        let isDirectory = info.st_mode & S_IFMT == S_IFDIR
+        let name = newName ?? item.lastPathComponent
+        let fd = info.st_mode & S_IFMT == S_IFLNK ? -1 : open(item.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        defer { if fd >= 0 { close(fd) } }
+        let target = try move(item, isDirectory: isDirectory, into: folder) { isDirectory ? numberedFolderName(name, $0) : numberedFileName(name, $0) }
+        guard let quarantine, fd >= 0, !quarantine.apply(to: fd), !isDirectory else { return target }
+        // A file by itself has nothing inside that is marked. Don't let it go.
+        renamex_np(target.path, item.path, UInt32(RENAME_EXCL))
+        throw ExtractionError.cannotWrite(name: name, reason: "It couldn’t be marked as downloaded, so macOS wouldn’t be able to check it.")
     }
 
     func discard() { Self.remove(url) }

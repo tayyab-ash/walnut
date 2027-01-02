@@ -22,7 +22,17 @@ public struct SevenZipExtractor: ArchiveExtractor {
         }
     }
 
-    public func extract(_ archive: URL, into sink: EntrySink, password: (Bool) -> String?) throws {
+    public func list(_ archive: URL, into sink: EntrySink, password: (Bool) -> String?) throws {
+        try withSession(archive, sink, password) { try $0.list(format: $1) }
+    }
+
+    public func extract(_ archive: URL, only wanted: Set<Int>?, into sink: EntrySink, password: (Bool) -> String?) throws {
+        try withSession(archive, sink, password) { try $0.run(format: $1, only: wanted) }
+    }
+
+    private func withSession(
+        _ archive: URL, _ sink: EntrySink, _ password: (Bool) -> String?, _ body: (Session, Int32) throws -> Void
+    ) throws {
         guard let format = Self.format(of: archive) else { throw ExtractionError.unsupportedFormat }
         // Names without Unicode information are converted using the thread's locale.
         let utf8 = newlocale(LC_CTYPE_MASK, "UTF-8", nil)
@@ -33,7 +43,7 @@ public struct SevenZipExtractor: ArchiveExtractor {
         }
         try withoutActuallyEscaping(password) { password in
             let session = try Session(archive, sink: sink, password: password)
-            try withExtendedLifetime(session) { try session.run(format: format) }
+            try withExtendedLifetime(session) { try body(session, format) }
         }
     }
 }
@@ -51,16 +61,35 @@ private final class Session: ArchiveSource {
         try super.init(url, sink: sink)
     }
 
-    func run(format: Int32) throws {
+    func list(format: Int32) throws {
+        var callbacks = makeCallbacks()
+        let archive = try open(format, &callbacks)
+        defer { w7z_close(archive) }
+        for index in 0..<w7z_count(archive) {
+            var entry: UnsafePointer<w7z_entry>?
+            let result = w7z_describe(archive, index, &entry)
+            guard result >= 0 else { throw ExtractionError.damaged }
+            if let entry { _ = try sink.begin(Self.describe(entry.pointee)) }
+        }
+    }
+
+    func run(format: Int32, only wanted: Set<Int>?) throws {
         var callbacks = makeCallbacks()
         let archive = try open(format, &callbacks)
         defer { w7z_close(archive) }
 
+        let indices = wanted?.compactMap { UInt32(exactly: $0) }.sorted()
         var next: UInt32 = 0
         while true {
             try sink.checkCancellation()
             var failed = w7z_failure()
-            let status = w7z_extract(archive, next, &failed)
+            let status: Int32
+            if let indices {
+                let rest = Array(indices.drop { $0 < next })
+                status = w7z_extract_some(archive, rest, UInt32(rest.count), &failed)
+            } else {
+                status = w7z_extract(archive, next, &failed)
+            }
             if status == W7Z_OK { return sink.report(fractionRead: 1) }
             if let failure { throw failure }
 
@@ -122,24 +151,29 @@ private final class Session: ArchiveSource {
     fileprivate func begin(_ entry: w7z_entry) -> (stop: Bool, wantsData: Bool) {
         var wantsData = false
         let ok = attempt {
-            let kind: ArchiveEntry.Kind
-            if entry.is_special != 0 {
-                kind = .special
-            } else if let target = entry.symlink {
-                kind = .symlink(target: String(cString: target))
-            } else if let target = entry.hardlink {
-                kind = .hardlink(target: String(cString: target))
-            } else {
-                kind = entry.is_directory != 0 ? .directory : .file
-            }
-            wantsData = try sink.begin(ArchiveEntry(
-                path: String(cString: entry.path), kind: kind,
-                declaredSize: entry.size >= 0 ? entry.size : nil,
-                permissions: UInt16(truncatingIfNeeded: entry.mode),
-                modified: entry.modified == .min ? nil : Date(timeIntervalSince1970: TimeInterval(entry.modified))))
+            wantsData = try sink.begin(Self.describe(entry))
             written = 0
         }
         return (!ok, wantsData)
+    }
+
+    private static func describe(_ entry: w7z_entry) -> ArchiveEntry {
+        let kind: ArchiveEntry.Kind
+        if entry.is_special != 0 {
+            kind = .special
+        } else if let target = entry.symlink {
+            kind = .symlink(target: String(cString: target))
+        } else if let target = entry.hardlink {
+            kind = .hardlink(target: String(cString: target))
+        } else {
+            kind = entry.is_directory != 0 ? .directory : .file
+        }
+        return ArchiveEntry(
+            index: Int(entry.index), path: String(cString: entry.path), kind: kind,
+            declaredSize: entry.size >= 0 ? entry.size : nil,
+            permissions: UInt16(truncatingIfNeeded: entry.mode),
+            modified: entry.modified == .min ? nil : Date(timeIntervalSince1970: TimeInterval(entry.modified)),
+            isEncrypted: entry.is_encrypted != 0)
     }
 
     private var written: Int64 = 0

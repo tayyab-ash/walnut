@@ -16,6 +16,25 @@ public struct ExtractionResult: Sendable, Equatable {
     public let renamedCount: Int
 }
 
+/// What came out when only some items were extracted.
+public struct SelectionResult: Sendable, Equatable {
+    /// In the order they were chosen. Nil for an item that was left out.
+    public let items: [URL?]
+    public let fileCount: Int
+    public let byteCount: Int64
+    public let renamedCount: Int
+    /// Special files, and links that would have led out of the item they are in.
+    public let leftOutCount: Int
+
+    public init(items: [URL?], fileCount: Int, byteCount: Int64, renamedCount: Int, leftOutCount: Int) {
+        self.items = items
+        self.fileCount = fileCount
+        self.byteCount = byteCount
+        self.renamedCount = renamedCount
+        self.leftOutCount = leftOutCount
+    }
+}
+
 /// Answers questions during an extraction. Called on the extraction's thread,
 /// which waits for the answer.
 public protocol ExtractionDelegate: AnyObject, Sendable {
@@ -58,14 +77,19 @@ public final class ExtractionTask: @unchecked Sendable {
 
     private var isCancelled: Bool { lock.withLock { cancelled } }
 
-    /// Does the work. Blocks, so never call it on the main thread.
+    /// Extracts everything. Blocks, so never call it on the main thread.
     public func run() throws -> ExtractionResult {
         let (size, quarantine) = try inspectArchive()
         guard !ArchiveFormat.isSplit(archive) else { throw ExtractionError.splitArchive }
         let candidates = extractors.filter { $0.canExtract(archive) }
         for (index, extractor) in candidates.enumerated() {
             do {
-                return try run(extractor, size: size, quarantine: quarantine)
+                return try run(extractor, size: size, quarantine: quarantine, only: nil, sink: { $0 }) { staging in
+                    let folder = try staging.moveIntoPlace(named: ArchiveFormat.folderName(for: archive), skipsSingleFolder: skipsSingleFolder)
+                    return ExtractionResult(
+                        folder: folder, fileCount: staging.fileCount,
+                        byteCount: staging.byteCount, renamedCount: staging.renamedCount)
+                }
             } catch let error as ExtractionError where error.isLimitOfDecoder && index + 1 < candidates.count {
                 continue
             }
@@ -73,21 +97,51 @@ public final class ExtractionTask: @unchecked Sendable {
         throw ExtractionError.unsupportedFormat
     }
 
+    /// Extracts only some items, straight into the destination. Blocks too.
+    public func run(_ selection: ArchiveSelection) throws -> SelectionResult {
+        let (size, quarantine) = try inspectArchive(expecting: selection.catalog.identity)
+        let extractor = ArchiveCatalog.extractor(for: archive)
+        return try run(
+            extractor, size: size, quarantine: quarantine, only: selection.indices, keepsItemsApart: true,
+            sink: { SelectionSink(selection, into: $0) }
+        ) { staging in
+            let items = try staging.moveItemsIntoPlace(named: selection.nodes.map(\.name))
+            if items.isEmpty, let first = selection.nodes.first {
+                throw first.kind == .special
+                    ? ExtractionError.unsupportedFeature("“\(first.name)” is a device or another special file, which can’t be saved.")
+                    : ExtractionError.linkLeadsAway(name: first.name)
+            }
+            return SelectionResult(
+                items: selection.nodes.indices.map { items[$0] }, fileCount: staging.fileCount,
+                byteCount: staging.byteCount, renamedCount: staging.renamedCount, leftOutCount: staging.leftOutCount)
+        }
+    }
+
     /// Starts over when a password turns out to be wrong only after data was written.
-    private func run(_ extractor: ArchiveExtractor, size: Int64, quarantine: Quarantine?) throws -> ExtractionResult {
+    private func run<Result>(
+        _ extractor: ArchiveExtractor, size: Int64, quarantine: Quarantine?, only wanted: Set<Int>?, keepsItemsApart: Bool = false,
+        sink: (StagingArea) -> EntrySink, finish: (StagingArea) throws -> Result
+    ) throws -> Result {
         // Kept in memory for this run only, to notice a repeated answer.
         var lastPassword: String?
         var retrying = false
         while true {
             let attempt = Attempt(size: size, quarantine: quarantine)
             do {
-                return try run(attempt, with: extractor) { previousWasWrong in
-                    let wrong = previousWasWrong || retrying
-                    let answer = self.delegate?.extractionNeedsPassword(previousWasWrong: wrong)
-                    attempt.repeatedPassword = wrong && answer != nil && answer == lastPassword
-                    lastPassword = answer
-                    retrying = false
-                    return answer
+                let staging = try makeStaging(attempt, keepsItemsApart: keepsItemsApart)
+                do {
+                    try extractor.extract(archive, only: wanted, into: sink(staging)) { previousWasWrong in
+                        let wrong = previousWasWrong || retrying
+                        let answer = self.delegate?.extractionNeedsPassword(previousWasWrong: wrong)
+                        attempt.repeatedPassword = wrong && answer != nil && answer == lastPassword
+                        lastPassword = answer
+                        retrying = false
+                        return answer
+                    }
+                    return try finish(staging)
+                } catch {
+                    staging.discard()
+                    throw error
                 }
             } catch ExtractionError.wrongPasswordOrDamaged where lastPassword != nil && !isCancelled && !attempt.repeatedPassword {
                 retrying = true
@@ -105,17 +159,15 @@ public final class ExtractionTask: @unchecked Sendable {
         }
     }
 
-    private func run(
-        _ attempt: Attempt, with extractor: ArchiveExtractor, password: (Bool) -> String?
-    ) throws -> ExtractionResult {
+    private func makeStaging(_ attempt: Attempt, keepsItemsApart: Bool) throws -> StagingArea {
         let outputGuard = OutputGuard(limits: limits, archiveBytes: attempt.size, folder: destination) { [weak delegate] in
             delegate?.extractionShouldContinue($0) ?? false
         }
         try outputGuard.requireSpace(for: 0)
 
         var lastReport = DispatchTime(uptimeNanoseconds: 0)
-        let staging = try StagingArea(
-            in: destination, quarantine: attempt.quarantine, outputGuard: outputGuard,
+        return try StagingArea(
+            in: destination, quarantine: attempt.quarantine, outputGuard: outputGuard, keepsItemsApart: keepsItemsApart,
             isCancelled: { [unowned self] in isCancelled },
             onProgress: { [weak delegate] fraction, path, bytes in
                 // Ten updates a second is plenty for a person.
@@ -128,19 +180,9 @@ public final class ExtractionTask: @unchecked Sendable {
                 progress.bytesWritten = bytes
                 delegate?.extractionDidProgress(progress)
             })
-        do {
-            try extractor.extract(archive, into: staging, password: password)
-            let folder = try staging.moveIntoPlace(named: ArchiveFormat.folderName(for: archive), skipsSingleFolder: skipsSingleFolder)
-            return ExtractionResult(
-                folder: folder, fileCount: staging.fileCount,
-                byteCount: staging.byteCount, renamedCount: staging.renamedCount)
-        } catch {
-            staging.discard()
-            throw error
-        }
     }
 
-    private func inspectArchive() throws -> (size: Int64, quarantine: Quarantine?) {
+    private func inspectArchive(expecting identity: ArchiveIdentity? = nil) throws -> (size: Int64, quarantine: Quarantine?) {
         let fd = open(archive.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else {
             throw ExtractionError.opening(archive, errno: errno)
@@ -148,6 +190,7 @@ public final class ExtractionTask: @unchecked Sendable {
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw ExtractionError.unsupportedFormat }
+        if let identity, identity != ArchiveIdentity(info) { throw ExtractionError.archiveChanged }
         return (Int64(info.st_size), Quarantine(copyingFrom: fd))
     }
 }

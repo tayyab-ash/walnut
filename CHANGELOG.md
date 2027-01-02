@@ -2,6 +2,14 @@
 
 Versions are numbered like 1.0.1: the last number for fixes, the middle one for new features, and the first one for big changes.
 
+## 1.1 - 2027-01-02
+
+- Look inside an archive without extracting it. Right-click it in Finder and choose Services > Browse with Walnut, or choose File > Browse Archive.
+- Drag files and folders out of that window, or select them and click Extract Selected.
+- Press Space to preview a file, and search for names.
+- To browse archives when you double-click them, change "Double-click" in Settings > Extracting.
+- When you choose an archive to open, files that aren't archives are greyed out.
+
 ## 1.0.1 - 2027-01-02
 
 - Double-click an archive, and Walnut closes by itself when it's done. The same goes for Compress with Walnut in Finder. It stays open if something went wrong, if it needs a password, or if you opened Walnut yourself.

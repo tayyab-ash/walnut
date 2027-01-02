@@ -13,6 +13,7 @@ enum Preferences {
     static let revealWhenDone = "revealWhenDone"
     static let playsSound = "playsSound"
     static let staysOpen = "staysOpen"
+    static let browsesOnOpen = "browsesOnOpen"
 }
 
 enum Theme: String, CaseIterable {

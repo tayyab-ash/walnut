@@ -37,18 +37,19 @@ final class MenuTests: XCTestCase {
         let before = Set(NSApp.windows.filter(\.isVisible))
         try await choose(app, "Settings…")
         let settings = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !before.contains($0) }, "no settings window")
-        XCTAssertEqual(settings.contentView?.frame.width ?? 0, 440, accuracy: 20)
+        XCTAssertEqual(settings.contentView?.frame.width ?? 0, SettingsView.width, accuracy: 20)
         XCTAssertLessThan(settings.frame.height, 500)
         settings.close()
     }
 
     func testFileMenu() async throws {
-        for title in ["Open…", "New Archive…"] {
+        for title in ["Open…", "Browse Archive…", "New Archive…"] {
             let (menu, index) = try item("File", title)
             XCTAssertTrue(menu.items[index].isEnabled, title)
             try await choose("File", title)
             let panel = try XCTUnwrap(NSApp.windows.first { $0 is NSOpenPanel && $0.isVisible } as? NSOpenPanel, "\(title) opened no panel")
             XCTAssertEqual(panel.canChooseDirectories, title == "New Archive…")
+            XCTAssertEqual(panel.allowedContentTypes.isEmpty, title == "New Archive…", "anything can be compressed, but only archives opened")
             panel.cancel(nil)
             try await Task.sleep(nanoseconds: 500_000_000)
         }
@@ -56,6 +57,21 @@ final class MenuTests: XCTestCase {
             let (menu, index) = try item("File", title)
             XCTAssertFalse(menu.items[index].isEnabled, "\(title) has nothing to act on")
         }
+    }
+
+    /// Goes by what macOS says about real files, as the panel does.
+    func testOnlyArchivesCanBeOpened() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func canOpen(_ name: String) throws -> Bool {
+            let file = folder.appendingPathComponent(name)
+            try Data("x".utf8).write(to: file)
+            let type = try XCTUnwrap(file.resourceValues(forKeys: [.contentTypeKey]).contentType)
+            return OpenPanel.archiveTypes.contains { type.conforms(to: $0) }
+        }
+        for name in ["a.zip", "a.7z", "a.rar", "a.iso", "a.tar", "a.tgz", "a.tar.gz", "A.ZIP", "b.RAR"] { XCTAssertTrue(try canOpen(name), name) }
+        for name in ["a.jpg", "a.pdf", "a.txt", "a.docx", "a.mp4", "a.dmg", "a.pkg", "a"] { XCTAssertFalse(try canOpen(name), name) }
     }
 
     func testNoShortcutIsUsedTwice() throws {

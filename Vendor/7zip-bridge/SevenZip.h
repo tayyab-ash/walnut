@@ -25,6 +25,7 @@ enum {
 enum { W7Z_FORMAT_7Z = 1, W7Z_FORMAT_RAR4, W7Z_FORMAT_RAR5 };
 
 typedef struct {
+  uint32_t index;
   const char *path;       // UTF-8
   const char *symlink;    // target, or NULL
   const char *hardlink;   // path of an earlier entry, or NULL
@@ -33,6 +34,7 @@ typedef struct {
   uint32_t mode;          // Unix permissions, or 0 if unknown
   int is_directory;
   int is_special;         // device, pipe or socket
+  int is_encrypted;
 } w7z_entry;
 
 // For reading. Every callback runs on the thread that called into the library.
@@ -58,7 +60,13 @@ typedef struct w7z_archive w7z_archive;
 // The callbacks are copied, and must stay usable until w7z_close.
 W7Z_API w7z_archive *w7z_open(int format, const w7z_callbacks *callbacks, int *status);
 W7Z_API uint32_t w7z_count(const w7z_archive *archive);
+// Describes an entry without reading its data. Returns 1, or 0 for an entry to
+// ignore, or -1 if it's damaged. Good until the next call. The target of a
+// symlink can be "", because some formats keep it in the data.
+W7Z_API int w7z_describe(w7z_archive *archive, uint32_t index, const w7z_entry **entry);
 W7Z_API int w7z_extract(w7z_archive *archive, uint32_t first, w7z_failure *failure);
+// Extracts only some entries. The indices must be in ascending order.
+W7Z_API int w7z_extract_some(w7z_archive *archive, const uint32_t *indices, uint32_t count, w7z_failure *failure);
 W7Z_API void w7z_close(w7z_archive *archive);
 W7Z_API const char *w7z_version(void);
 

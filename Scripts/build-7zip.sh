@@ -120,7 +120,7 @@ xcodebuild -create-xcframework -framework "$FW" -output "$OUT" >/dev/null
 else
 # One object per architecture, with everything but our own functions made
 # private. 7-Zip registers its formats at load time, so none may be left out.
-printf '_w7z_%s\n' open count extract close version create > exports.txt
+printf '_w7z_%s\n' open count describe extract extract_some close version create > exports.txt
 for arch in arm64 x86_64; do
   xcrun ld -r -arch "$arch" -platform_version macos "$MACOS_MIN" "$MACOS_MIN" -exported_symbols_list exports.txt \
     -o "$arch.merged.o" "$arch"/*.o

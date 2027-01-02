@@ -33,6 +33,11 @@ final class StagingArea: EntrySink {
     /// Entries that were saved under another name because theirs was taken.
     private var renamed: [EntryPath: EntryPath] = [:]
     private var noHardlinks = false
+    /// True if each item was chosen by the user and goes out by itself. They
+    /// are then kept apart in numbered folders: "0/Photos", "1/Photos".
+    private let keepsItemsApart: Bool
+    /// Special files, and links that would have led out of their item.
+    private(set) var leftOutCount = 0
     private var currentPath = ""
     private var fraction = 0.0
 
@@ -44,12 +49,14 @@ final class StagingArea: EntrySink {
         in destination: URL,
         quarantine: Quarantine?,
         outputGuard: OutputGuard,
+        keepsItemsApart: Bool = false,
         isCancelled: @escaping () -> Bool,
         onProgress: @escaping (Double, String, Int64) -> Void
     ) throws {
         self.destination = destination
         self.quarantine = quarantine
         self.outputGuard = outputGuard
+        self.keepsItemsApart = keepsItemsApart
         self.isCancelled = isCancelled
         self.onProgress = onProgress
         work = try WorkFolder(in: destination)
@@ -87,11 +94,12 @@ final class StagingArea: EntrySink {
     func begin(_ entry: ArchiveEntry) throws -> Bool {
         try checkCancellation()
         let path = try EntryPath(entry.path)
-        currentPath = path.string
+        currentPath = keepsItemsApart ? path.components.dropFirst().joined(separator: "/") : path.string
         try outputGuard.addItem()
 
         switch entry.kind {
         case .special:
+            leftOutCount += 1
             return false
         case .directory:
             _ = try openFolder(path.components)
@@ -173,17 +181,7 @@ final class StagingArea: EntrySink {
     /// - Parameter skipsSingleFolder: if the archive holds one folder and
     ///   nothing else, move that folder itself instead of wrapping it.
     func moveIntoPlace(named name: String, skipsSingleFolder: Bool = false) throws -> URL {
-        try createSymlinks()
-        // Deepest first: changing a folder's contents changes its date.
-        for item in folders.sorted(by: { $0.path.count > $1.path.count }) where !item.path.isEmpty {
-            let fd = try openFolder(item.path)
-            fchmod(fd, Self.safePermissions(item.permissions, minimum: 0o700, fallback: 0o755))
-            Self.setModified(item.modified, of: fd)
-        }
-        fchmod(rootFD, 0o755)
-        closeAll()
-        try checkCancellation()
-
+        try finishContents()
         if skipsSingleFolder, let inner = singleFolder() {
             let target = try work.move(contents.appendingPathComponent(inner), isDirectory: true) { numberedFolderName(inner, $0) }
             discard()
@@ -195,6 +193,40 @@ final class StagingArea: EntrySink {
         _ = quarantine?.apply(to: rootFD)
         discard()
         return target
+    }
+
+    /// For items kept apart: moves each one out under its own name, or "name 2".
+    /// Returns where they ended up, by number. Ones that were left out are missing.
+    func moveItemsIntoPlace(named names: [String]) throws -> [Int: URL] {
+        try finishContents()
+        var moved: [(number: Int, from: URL, to: URL)] = []
+        do {
+            for (number, name) in names.enumerated() {
+                let item = contents.appendingPathComponent(String(number)).appendingPathComponent(name.asFileName)
+                var info = stat()
+                guard lstat(item.path, &info) == 0 else { continue }
+                moved.append((number, item, try work.moveMarked(item, quarantine: quarantine)))
+            }
+        } catch {
+            // All or nothing. They have only just arrived, so they're still ours.
+            for item in moved { renamex_np(item.to.path, item.from.path, UInt32(RENAME_EXCL)) }
+            throw error
+        }
+        discard()
+        return Dictionary(uniqueKeysWithValues: moved.map { ($0.number, $0.to) })
+    }
+
+    private func finishContents() throws {
+        try createSymlinks()
+        // Deepest first: changing a folder's contents changes its date.
+        for item in folders.sorted(by: { $0.path.count > $1.path.count }) where !item.path.isEmpty {
+            let fd = try openFolder(item.path)
+            fchmod(fd, Self.safePermissions(item.permissions, minimum: 0o700, fallback: 0o755))
+            Self.setModified(item.modified, of: fd)
+        }
+        fchmod(rootFD, 0o755)
+        closeAll()
+        try checkCancellation()
     }
 
     private func singleFolder() -> String? {
@@ -271,10 +303,8 @@ final class StagingArea: EntrySink {
     /// Archives can hold two items whose names differ only by case, or even
     /// not at all, and both should survive.
     private func createUnique(_ path: EntryPath, _ create: (String) -> Int32) throws -> (Int32, String) {
-        let stem = (path.name as NSString).deletingPathExtension
-        let suffix = (path.name as NSString).pathExtension
         for number in 1...10_000 {
-            let name = number == 1 ? path.name : numberedName(stem, number) + (suffix.isEmpty ? "" : "." + suffix)
+            let name = number == 1 ? path.name : numberedFileName(path.name, number)
             let result = create(name)
             if result >= 0 {
                 if number > 1 { renamed[path] = EntryPath(parent: path.parent, name: name) }
@@ -352,8 +382,13 @@ final class StagingArea: EntrySink {
     }
 
     private func createSymlinks() throws {
+        var created: [(path: EntryPath, target: String, name: String)] = []
         for item in symlinks {
             guard !item.target.isEmpty else { throw ExtractionError.damaged }
+            if keepsItemsApart, EntryPath.isAbsolute(item.target) {
+                leftOutCount += 1
+                continue
+            }
             guard !EntryPath.isAbsolute(item.target) else {
                 throw ExtractionError.unsafePath("\(item.path.string) → \(item.target)")
             }
@@ -363,18 +398,29 @@ final class StagingArea: EntrySink {
                 // Other entries were stored "through" this link: a known attack.
                 throw ExtractionError.unsafePath(item.path.string)
             }
-            _ = try createUnique(item.path) { symlinkat(item.target, parent, $0) }
+            let (_, name) = try createUnique(item.path) { symlinkat(item.target, parent, $0) }
+            created.append((item.path, item.target, name))
         }
         // Check once all links exist, because links can go through other links.
-        for item in symlinks {
-            guard linkStaysInside(parent: item.path.parent, target: item.target) else {
-                throw ExtractionError.unsafePath("\(item.path.string) → \(item.target)")
-            }
+        var leadAway: [(path: EntryPath, target: String, name: String)] = []
+        for item in created where !linkStaysInside(parent: item.path.parent, target: item.target) {
+            guard keepsItemsApart else { throw ExtractionError.unsafePath("\(item.path.string) → \(item.target)") }
+            leadAway.append(item)
+        }
+        for item in leadAway {
+            let parent = try openFolder(item.path.parent)
+            guard unlinkat(parent, item.name, 0) == 0 else { throw ExtractionError.writing(item.name, errno: errno) }
+            leftOutCount += 1
         }
     }
 
     private func linkStaysInside(parent: [String], target: String) -> Bool {
-        LinkCheck.staysInside(parent: parent, target: target) { path in
+        // An item that goes out by itself ("0/Photos") must not reach for what
+        // is around it, because there that's the user's own folder.
+        let root = keepsItemsApart ? Array(parent.prefix(2)) : []
+        if keepsItemsApart, root.count < 2 { return false }
+        return LinkCheck.staysInside(parent: Array(parent.dropFirst(root.count)), target: target) { inner in
+            let path = (root + [inner]).joined(separator: "/")
             var info = stat()
             guard fstatat(rootFD, path, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFLNK else { return nil }
             var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)

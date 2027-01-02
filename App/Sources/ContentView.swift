@@ -12,6 +12,7 @@ struct ContentView: View {
                 DropZone(
                     isTargeted: isTargeted,
                     open: { OpenPanel.chooseArchives(for: queue) },
+                    browse: { OpenPanel.browseArchives() },
                     create: { OpenPanel.chooseFiles(for: queue) })
             } else {
                 VStack(spacing: 0) {
@@ -100,6 +101,7 @@ struct ContentView: View {
 struct DropZone: View {
     var isTargeted: Bool
     var open: () -> Void
+    var browse: () -> Void
     var create: () -> Void
 
     var body: some View {
@@ -122,6 +124,9 @@ struct DropZone: View {
                     .keyboardShortcut(.defaultAction)
                     .help("Extract ZIP, 7z, RAR, ISO, TAR and TAR.GZ archives")
                     .accessibilityHint("Choose archives to extract")
+                Button("Browse…", action: browse)
+                    .help("Look inside an archive, and take out only what you need")
+                    .accessibilityHint("Choose an archive to look inside")
                 Button("New Archive…", action: create)
                     .help("Compress files and folders")
                     .accessibilityHint("Choose files and folders to compress")

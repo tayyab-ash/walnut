@@ -98,6 +98,93 @@ Z7_COM7F_IMF(COpenCallback::SetCompleted(const UInt64 *, const UInt64 *))
 Z7_COM7F_IMF(COpenCallback::CryptoGetTextPassword(BSTR *password)) { return GivePassword(Cb, Asked, password); }
 
 
+// One entry's properties, and the memory they point to.
+struct CEntry
+{
+  w7z_entry Entry;
+  bool LinkIsData;    // 7z and RAR4 store a symlink's target as the file's contents
+  std::string Path;
+  std::string Link;
+  enum EResult { kOk, kIgnore, kBad };
+
+  EResult Read(IInArchive *archive, UInt32 index);
+};
+
+static bool GetBool(IInArchive *archive, UInt32 index, PROPID id)
+{
+  NCOM::CPropVariant prop;
+  return archive->GetProperty(index, id, &prop) == S_OK && prop.vt == VT_BOOL && prop.boolVal != VARIANT_FALSE;
+}
+
+static bool GetText(IInArchive *archive, UInt32 index, PROPID id, std::string &text)
+{
+  NCOM::CPropVariant prop;
+  if (archive->GetProperty(index, id, &prop) != S_OK || prop.vt != VT_BSTR || !prop.bstrVal)
+    return false;
+  text = ToUtf8(prop.bstrVal);
+  return true;
+}
+
+CEntry::EResult CEntry::Read(IInArchive *archive, UInt32 index)
+{
+  memset(&Entry, 0, sizeof(Entry));
+  LinkIsData = false;
+  Path.clear();
+  Link.clear();
+  // Windows alternate streams, and 7z's "delete this file" markers.
+  if (GetBool(archive, index, kpidIsAltStream) || GetBool(archive, index, kpidIsAnti))
+    return kIgnore;
+  if (!GetText(archive, index, kpidPath, Path) || Path.empty())
+    return kBad;
+  Entry.index = index;
+  Entry.path = Path.c_str();
+  Entry.is_directory = GetBool(archive, index, kpidIsDir);
+  Entry.is_encrypted = GetBool(archive, index, kpidEncrypted);
+
+  Entry.size = -1;
+  {
+    NCOM::CPropVariant prop;
+    if (archive->GetProperty(index, kpidSize, &prop) == S_OK)
+    {
+      if (prop.vt == VT_UI8 && prop.uhVal.QuadPart <= (UInt64)INT64_MAX)
+        Entry.size = (int64_t)prop.uhVal.QuadPart;
+      else if (prop.vt == VT_UI4)
+        Entry.size = prop.ulVal;
+    }
+  }
+  Entry.modified = INT64_MIN;
+  {
+    NCOM::CPropVariant prop;
+    if (archive->GetProperty(index, kpidMTime, &prop) == S_OK && prop.vt == VT_FILETIME)
+      Entry.modified = NTime::FileTime_To_UnixTime64(prop.filetime);
+  }
+  UInt32 mode = 0;
+  {
+    NCOM::CPropVariant prop;
+    if (archive->GetProperty(index, kpidPosixAttrib, &prop) == S_OK && prop.vt == VT_UI4)
+      mode = prop.ulVal;
+    else
+    {
+      prop.Clear();
+      // 0x8000 means the upper half holds the Unix mode.
+      if (archive->GetProperty(index, kpidAttrib, &prop) == S_OK && prop.vt == VT_UI4 && (prop.ulVal & 0x8000))
+        mode = prop.ulVal >> 16;
+    }
+  }
+  Entry.mode = mode & 07777;
+  const UInt32 type = mode & S_IFMT;
+  Entry.is_special = type == S_IFIFO || type == S_IFCHR || type == S_IFBLK || type == S_IFSOCK;
+
+  if (GetText(archive, index, kpidSymLink, Link))
+    Entry.symlink = Link.c_str();
+  else if (GetText(archive, index, kpidHardLink, Link))
+    Entry.hardlink = Link.c_str();
+  else if (type == S_IFLNK && !Entry.is_directory)
+    LinkIsData = true;
+  return kOk;
+}
+
+
 class CExtractCallback;
 
 Z7_CLASS_IMP_COM_1(COutStream, ISequentialOutStream)
@@ -126,12 +213,8 @@ class CExtractCallback Z7_final:
   enum EState { kIdle, kWriting, kCollectingLink };
   EState _state;
   bool _encrypted;
-  w7z_entry _entry;
-  std::string _path;
-  std::string _link;
+  CEntry _entry;
 
-  bool GetBool(UInt32 index, PROPID id);
-  bool GetText(UInt32 index, PROPID id, std::string &text);
   HRESULT Fail(Int32 result);
 
 public:
@@ -144,7 +227,7 @@ public:
 
   CExtractCallback(): _state(kIdle), _encrypted(false), Archive(NULL), First(0), Current(0), Result(0)
   {
-    memset(&_entry, 0, sizeof(_entry));
+    memset(&_entry.Entry, 0, sizeof(_entry.Entry));
     memset(&Failure, 0, sizeof(Failure));
   }
 
@@ -168,21 +251,6 @@ Z7_COM7F_IMF(COutStream::Write(const void *data, UInt32 size, UInt32 *processed)
   return result;
 }
 
-bool CExtractCallback::GetBool(UInt32 index, PROPID id)
-{
-  NCOM::CPropVariant prop;
-  return Archive->GetProperty(index, id, &prop) == S_OK && prop.vt == VT_BOOL && prop.boolVal != VARIANT_FALSE;
-}
-
-bool CExtractCallback::GetText(UInt32 index, PROPID id, std::string &text)
-{
-  NCOM::CPropVariant prop;
-  if (Archive->GetProperty(index, id, &prop) != S_OK || prop.vt != VT_BSTR || !prop.bstrVal)
-    return false;
-  text = ToUtf8(prop.bstrVal);
-  return true;
-}
-
 HRESULT CExtractCallback::Fail(Int32 result)
 {
   if (Result == NArchive::NExtract::NOperationResult::kOK)
@@ -204,71 +272,24 @@ Z7_COM7F_IMF(CExtractCallback::GetStream(UInt32 index, ISequentialOutStream **st
   *stream = NULL;
   _state = kIdle;
   Current = index;
-  _encrypted = GetBool(index, kpidEncrypted);
+  _encrypted = GetBool(Archive, index, kpidEncrypted);
   // Skipped, or already known to be damaged: the result follows either way.
   if (askMode != NArchive::NExtract::NAskMode::kExtract)
     return S_OK;
-  // Windows alternate streams, and 7z's "delete this file" markers.
-  if (GetBool(index, kpidIsAltStream) || GetBool(index, kpidIsAnti))
-    return S_OK;
-
-  memset(&_entry, 0, sizeof(_entry));
-  _path.clear();
-  if (!GetText(index, kpidPath, _path) || _path.empty())
-    return Fail(NArchive::NExtract::NOperationResult::kHeadersError);
-  _entry.path = _path.c_str();
-  _entry.is_directory = GetBool(index, kpidIsDir);
-
-  _entry.size = -1;
+  switch (_entry.Read(Archive, index))
   {
-    NCOM::CPropVariant prop;
-    if (Archive->GetProperty(index, kpidSize, &prop) == S_OK)
-    {
-      if (prop.vt == VT_UI8 && prop.uhVal.QuadPart <= (UInt64)INT64_MAX)
-        _entry.size = (int64_t)prop.uhVal.QuadPart;
-      else if (prop.vt == VT_UI4)
-        _entry.size = prop.ulVal;
-    }
+    case CEntry::kIgnore: return S_OK;
+    case CEntry::kBad: return Fail(NArchive::NExtract::NOperationResult::kHeadersError);
+    case CEntry::kOk: break;
   }
-  _entry.modified = INT64_MIN;
-  {
-    NCOM::CPropVariant prop;
-    if (Archive->GetProperty(index, kpidMTime, &prop) == S_OK && prop.vt == VT_FILETIME)
-      _entry.modified = NTime::FileTime_To_UnixTime64(prop.filetime);
-  }
-  UInt32 mode = 0;
-  {
-    NCOM::CPropVariant prop;
-    if (Archive->GetProperty(index, kpidPosixAttrib, &prop) == S_OK && prop.vt == VT_UI4)
-      mode = prop.ulVal;
-    else
-    {
-      prop.Clear();
-      // 0x8000 means the upper half holds the Unix mode.
-      if (Archive->GetProperty(index, kpidAttrib, &prop) == S_OK && prop.vt == VT_UI4 && (prop.ulVal & 0x8000))
-        mode = prop.ulVal >> 16;
-    }
-  }
-  _entry.mode = mode & 07777;
-  const UInt32 type = mode & S_IFMT;
-  _entry.is_special = type == S_IFIFO || type == S_IFCHR || type == S_IFBLK || type == S_IFSOCK;
-
-  std::string target;
-  if (GetText(index, kpidSymLink, target))
-    _entry.symlink = target.c_str();
-  else if (GetText(index, kpidHardLink, target))
-    _entry.hardlink = target.c_str();
-  else if (type == S_IFLNK && !_entry.is_directory)
-  {
-    // 7z and RAR4 store the target as the file's contents, so read that first.
-    _link.clear();
+  // The sink wants to know a link's target, so read that first.
+  if (_entry.LinkIsData)
     _state = kCollectingLink;
-  }
 
   if (_state != kCollectingLink)
   {
     int wantsData = 0;
-    if (Cb.begin(Cb.context, &_entry, &wantsData) != 0)
+    if (Cb.begin(Cb.context, &_entry.Entry, &wantsData) != 0)
       return kStop;
     if (!wantsData)
       return S_OK;
@@ -290,9 +311,9 @@ HRESULT CExtractCallback::Write(const void *data, UInt32 size)
   if (_state == kCollectingLink)
   {
     // A wrong password makes garbage, so this isn't always the archive's fault.
-    if (_link.size() + size > kMaxLinkTarget)
+    if (_entry.Link.size() + size > kMaxLinkTarget)
       return Fail(NArchive::NExtract::NOperationResult::kDataError);
-    _link.append((const char *)data, size);
+    _entry.Link.append((const char *)data, size);
   }
   return S_OK;
 }
@@ -309,9 +330,9 @@ Z7_COM7F_IMF(CExtractCallback::SetOperationResult(Int32 result))
     return Cb.finish(Cb.context) == 0 ? S_OK : kStop;
   if (state == kCollectingLink)
   {
-    _entry.symlink = _link.c_str();
+    _entry.Entry.symlink = _entry.Link.c_str();
     int wantsData = 0;
-    return Cb.begin(Cb.context, &_entry, &wantsData) == 0 ? S_OK : kStop;
+    return Cb.begin(Cb.context, &_entry.Entry, &wantsData) == 0 ? S_OK : kStop;
   }
   return S_OK;
 }
@@ -356,6 +377,7 @@ struct w7z_archive
   CMyComPtr<IInArchive> Handler;
   w7z_callbacks Cb;
   UInt32 Count;
+  CEntry Described;
 };
 
 static int StatusFromHResult(HRESULT result)
@@ -442,12 +464,31 @@ extern "C" w7z_archive *w7z_open(int format, const w7z_callbacks *callbacks, int
 
 extern "C" uint32_t w7z_count(const w7z_archive *archive) { return archive->Count; }
 
-extern "C" int w7z_extract(w7z_archive *archive, uint32_t first, w7z_failure *failure)
+extern "C" int w7z_describe(w7z_archive *archive, uint32_t index, const w7z_entry **entry)
 {
-  memset(failure, 0, sizeof(*failure));
-  failure->index = first;
-  if (first >= archive->Count)
-    return W7Z_OK;
+  *entry = NULL;
+  if (index >= archive->Count)
+    return -1;
+  try
+  {
+    CEntry &item = archive->Described;
+    switch (item.Read(archive->Handler, index))
+    {
+      case CEntry::kIgnore: return 0;
+      case CEntry::kBad: return -1;
+      case CEntry::kOk: break;
+    }
+    if (item.LinkIsData)
+      item.Entry.symlink = "";
+    *entry = &item.Entry;
+    return 1;
+  }
+  catch (...) { return -1; }
+}
+
+// With no indices, extracts everything.
+static int Extract(w7z_archive *archive, const UInt32 *indices, UInt32 count, UInt32 first, w7z_failure *failure)
+{
   CMyComPtr<IArchiveExtractCallback> holder;
   CExtractCallback *spec = NULL;
   try
@@ -459,16 +500,7 @@ extern "C" int w7z_extract(w7z_archive *archive, uint32_t first, w7z_failure *fa
     spec->First = first;
     spec->Current = first;
 
-    HRESULT result;
-    if (first == 0)
-      result = archive->Handler->Extract(NULL, (UInt32)(Int32)-1, 0, holder);
-    else
-    {
-      std::vector<UInt32> indices(archive->Count - first);
-      for (size_t i = 0; i < indices.size(); i++)
-        indices[i] = first + (UInt32)i;
-      result = archive->Handler->Extract(indices.data(), (UInt32)indices.size(), 0, holder);
-    }
+    const HRESULT result = archive->Handler->Extract(indices, indices ? count : (UInt32)(Int32)-1, 0, holder);
 
     if (spec->Result == NArchive::NExtract::NOperationResult::kOK)
     {
@@ -494,6 +526,37 @@ extern "C" int w7z_extract(w7z_archive *archive, uint32_t first, w7z_failure *fa
     if (spec) *failure = spec->Describe();
     return W7Z_DAMAGED;
   }
+}
+
+extern "C" int w7z_extract(w7z_archive *archive, uint32_t first, w7z_failure *failure)
+{
+  memset(failure, 0, sizeof(*failure));
+  failure->index = first;
+  if (first >= archive->Count)
+    return W7Z_OK;
+  if (first == 0)
+    return Extract(archive, NULL, 0, 0, failure);
+  try
+  {
+    std::vector<UInt32> indices(archive->Count - first);
+    for (size_t i = 0; i < indices.size(); i++)
+      indices[i] = first + (UInt32)i;
+    return Extract(archive, indices.data(), (UInt32)indices.size(), first, failure);
+  }
+  catch (...) { return W7Z_NO_MEMORY; }
+}
+
+extern "C" int w7z_extract_some(w7z_archive *archive, const uint32_t *indices, uint32_t count, w7z_failure *failure)
+{
+  memset(failure, 0, sizeof(*failure));
+  if (count == 0)
+    return W7Z_OK;
+  failure->index = indices[0];
+  // 7-Zip trusts these completely.
+  for (uint32_t i = 0; i < count; i++)
+    if (indices[i] >= archive->Count || (i > 0 && indices[i] <= indices[i - 1]))
+      return W7Z_DAMAGED;
+  return Extract(archive, indices, count, indices[0], failure);
 }
 
 extern "C" void w7z_close(w7z_archive *archive)

@@ -14,6 +14,11 @@ public enum ExtractionError: Error, Equatable {
     case diskFull
     case noPermission(path: String)
     case archiveMissing
+    /// The archive isn't the one that was listed any more.
+    case archiveChanged
+    case tooManyItems
+    /// A link was all that was wanted, and it leads somewhere else.
+    case linkLeadsAway(name: String)
     /// The folder chosen in Settings is gone.
     case destinationMissing(name: String)
     /// The archive tried to write outside its own folder.
@@ -40,6 +45,9 @@ extension ExtractionError: LocalizedError {
         case .diskFull: return "There isn’t enough disk space"
         case .noPermission: return "Walnut doesn’t have permission"
         case .archiveMissing: return "The archive can’t be found"
+        case .archiveChanged: return "The archive has changed"
+        case .tooManyItems: return "This archive has too many items to show"
+        case .linkLeadsAway: return "This is only a link"
         case .destinationMissing: return "The destination folder can’t be found"
         case .unsafePath: return "This archive is unsafe"
         case .cannotRead: return "The archive can’t be read"
@@ -73,6 +81,12 @@ extension ExtractionError: LocalizedError {
             return "Walnut can’t access “\(path)”. Allow access to the folder, or choose another destination in Settings."
         case .archiveMissing:
             return "It may have been moved, renamed or deleted."
+        case .archiveChanged:
+            return "It was changed since you opened it here. Close this window and open it again."
+        case .tooManyItems:
+            return "You can still extract all of it."
+        case .linkLeadsAway(let name):
+            return "“\(name)” points to another item, and would lead nowhere by itself. Take out the item it points to, or the folder that holds both."
         case .destinationMissing(let name):
             return "“\(name)” may have been moved or deleted, or its disk isn’t connected. Choose a folder again in Settings."
         case .unsafePath(let path):

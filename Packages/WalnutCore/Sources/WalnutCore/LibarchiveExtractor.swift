@@ -10,7 +10,12 @@ public struct LibarchiveExtractor: ArchiveExtractor {
     /// libarchive inspects the contents itself, so it is always worth trying.
     public func canExtract(_ archive: URL) -> Bool { true }
 
-    public func extract(_ url: URL, into sink: EntrySink, password: (Bool) -> String?) throws {
+    /// For a list, the sink declines every entry, which skips its data.
+    public func list(_ url: URL, into sink: EntrySink, password: (Bool) -> String?) throws {
+        try extract(url, only: nil, into: sink, password: password)
+    }
+
+    public func extract(_ url: URL, only wanted: Set<Int>?, into sink: EntrySink, password: (Bool) -> String?) throws {
         // libarchive converts file names using the thread's locale, which in
         // an app is plain ASCII unless we say otherwise.
         let utf8 = newlocale(LC_CTYPE_MASK, "UTF-8", nil)
@@ -28,8 +33,13 @@ public struct LibarchiveExtractor: ArchiveExtractor {
 
 /// State shared with libarchive's callbacks.
 private final class Source: ArchiveSource {
-    private static let chunk = 1 << 20
-    private let buffer = UnsafeMutableRawPointer.allocate(byteCount: chunk, alignment: 4096)
+    private static let largestChunk = 1 << 20
+    private static let smallestChunk = 1 << 15
+    private let buffer = UnsafeMutableRawPointer.allocate(byteCount: largestChunk, alignment: 4096)
+    /// Grows while reading straight on, and starts small after each jump, when
+    /// often only an entry's header is wanted.
+    private var chunk = smallestChunk
+    private var lastEnd: Int64 = -1
     private let password: (Bool) -> String?
     private let passwordText = SecretText()
     private var askedForEntry = false
@@ -43,7 +53,10 @@ private final class Source: ArchiveSource {
 
     func read(_ out: UnsafeMutablePointer<UnsafeRawPointer?>?) -> Int {
         out?.pointee = UnsafeRawPointer(buffer)
-        return read(into: buffer, count: Self.chunk)
+        chunk = position == lastEnd ? min(chunk * 2, Self.largestChunk) : Self.smallestChunk
+        let count = read(into: buffer, count: chunk)
+        lastEnd = position
+        return count
     }
 
     func beginEntry() { askedForEntry = false }
@@ -110,7 +123,7 @@ private struct Reader {
 
         var count = 0
         var bytes: Int64 = 0
-        while true {
+        while !sink.hasEverything {
             try sink.checkCancellation()
             source.beginEntry()
             var entry: OpaquePointer?
@@ -123,16 +136,20 @@ private struct Reader {
             let encrypted = archive_entry_is_encrypted(entry) != 0
             if encrypted, let name = undecryptableFormat { throw ExtractionError.encryptionUnsupported(format: name) }
 
-            if let item = try describe(entry) {
+            if var item = try describe(entry) {
+                item.index = count - 1
+                item.isEncrypted = encrypted
                 if try sink.begin(item) {
                     bytes += try copyData(encrypted: encrypted)
                     try sink.finishEntry()
+                } else if item.kind == .file {
+                    bytes += item.declaredSize ?? 0
                 }
             }
             sink.report(fractionRead: source.fractionRead)
         }
 
-        if format == ARCHIVE_FORMAT_ISO9660, ArchiveFormat.hasUDFVolume(url), bytes < source.size / 4 {
+        if format == ARCHIVE_FORMAT_ISO9660, !sink.hasEverything, ArchiveFormat.hasUDFVolume(url), bytes < source.size / 4 {
             throw ExtractionError.unsupportedFeature(
                 "This disc image keeps its files in the UDF format, which Walnut can’t read. Double-click it in Finder to open it as a disk instead.")
         }

@@ -44,13 +44,7 @@ final class ArchiveJob: ObservableObject, Identifiable {
     private(set) var trashedArchive: URL?
 
     private var cancelTask: (() -> Void)?
-    private var pendingAnswer: ((Answer) -> Void)?
-
-    fileprivate enum Answer {
-        case password(String)
-        case proceed
-        case stop
-    }
+    private var pendingAnswer: ((ExtractionAnswer) -> Void)?
 
     init(archive: URL) {
         self.archive = archive
@@ -119,7 +113,7 @@ final class ArchiveJob: ObservableObject, Identifiable {
         if let item = resultItem { NSWorkspace.shared.activateFileViewerSelecting([item]) }
     }
 
-    private func answer(_ answer: Answer) {
+    private func answer(_ answer: ExtractionAnswer) {
         pendingAnswer?(answer)
         pendingAnswer = nil
     }
@@ -158,7 +152,9 @@ final class ArchiveJob: ObservableObject, Identifiable {
         }
 
         status = .working
-        let bridge = Bridge(job: self)
+        let bridge = ExtractionBridge(
+            update: { [weak self] in self?.update($0) },
+            ask: { [weak self] in if let self { self.ask($0, reply: $1) } else { $1(.stop) } })
         let task = ExtractionTask(archive: archive, destination: destination, delegate: bridge,
             limits: settings.limits, skipsSingleFolder: settings.skipsSingleFolder)
         cancelTask = task.cancel
@@ -263,53 +259,22 @@ final class ArchiveJob: ObservableObject, Identifiable {
 
     // MARK: Questions from the extraction thread
 
-    fileprivate func update(_ progress: ExtractionProgress) {
+    private func update(_ progress: ExtractionProgress) {
         if !isDone { self.progress = progress }
     }
 
-    fileprivate func ask(_ question: Status, reply: @escaping (Answer) -> Void) {
+    private func ask(_ question: ExtractionQuestion, reply: @escaping (ExtractionAnswer) -> Void) {
         guard status == .working else { return reply(.stop) }   // being cancelled
         pendingAnswer = reply
-        status = question
         switch question {
-        case .needsPassword(let wrong): announce(wrong ? "That password didn’t work for \(name). Try again." : "\(name) needs a password")
-        default: announce("\(name) is unusually large. Continue?")
+        case .password(let wrong):
+            status = .needsPassword(previousWasWrong: wrong)
+            announce(wrong ? "That password didn’t work for \(name). Try again." : "\(name) needs a password")
+        case .largeOutput(let output):
+            status = .needsConfirmation(output)
+            announce("\(name) is unusually large. Continue?")
         }
         NSApp.requestUserAttention(.informationalRequest)
-    }
-}
-
-/// Carries calls from the extraction thread to the main thread. Questions make
-/// that thread wait until the user replies.
-private final class Bridge: ExtractionDelegate, @unchecked Sendable {
-    private weak var job: ArchiveJob?
-    init(job: ArchiveJob) { self.job = job }
-
-    func extractionDidProgress(_ progress: ExtractionProgress) {
-        DispatchQueue.main.async { [job] in MainActor.assumeIsolatedCompat { job?.update(progress) } }
-    }
-
-    func extractionNeedsPassword(previousWasWrong: Bool) -> String? {
-        guard case .password(let text) = wait(for: .needsPassword(previousWasWrong: previousWasWrong)) else { return nil }
-        return text
-    }
-
-    func extractionShouldContinue(_ output: LargeOutput) -> Bool {
-        if case .proceed = wait(for: .needsConfirmation(output)) { return true }
-        return false
-    }
-
-    private func wait(for question: ArchiveJob.Status) -> ArchiveJob.Answer {
-        let answered = DispatchSemaphore(value: 0)
-        var result = ArchiveJob.Answer.stop
-        DispatchQueue.main.async { [job] in
-            MainActor.assumeIsolatedCompat {
-                guard let job else { answered.signal(); return }
-                job.ask(question) { result = $0; answered.signal() }
-            }
-        }
-        answered.wait()
-        return result
     }
 }
 

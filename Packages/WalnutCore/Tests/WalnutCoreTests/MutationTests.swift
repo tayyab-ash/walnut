@@ -39,6 +39,15 @@ final class MutationTests: ExtractionTestCase {
                 XCTAssertEqual(contents(of: out), result.map { [$0.folder.lastPathComponent] } ?? [], "\(name) round \(round)")
                 XCTAssertEqual(contents(of: sandbox), ["m.bin", "out"], "\(name) round \(round) escaped")
                 if let result { try FileManager.default.removeItem(at: result.folder) }
+
+                // The same archive, browsed: list it and take every other item.
+                let browser = ScriptedDelegate(passwords: [password, password, password], allowLargeOutput: false)
+                guard let catalog = try? ListingTask(archive: url, delegate: browser).run() else { continue }
+                let chosen = catalog.root.descendants.enumerated().filter { $0.offset % 2 == round % 2 }.map(\.element)
+                let taken = try? ExtractionTask(archive: url, destination: out, delegate: browser, limits: limits).run(ArchiveSelection(chosen, from: catalog))
+                XCTAssertEqual(contents(of: out), (taken?.items ?? []).compactMap { $0?.lastPathComponent.asFileName }.sorted(), "\(name) round \(round)")
+                XCTAssertEqual(contents(of: sandbox), ["m.bin", "out"], "\(name) round \(round) escaped")
+                for item in contents(of: out) { try FileManager.default.removeItem(at: out.appendingPathComponent(item)) }
             }
         }
     }

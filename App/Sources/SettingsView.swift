@@ -2,6 +2,10 @@ import SwiftUI
 import WalnutCore
 
 struct SettingsView: View {
+    /// The same for every tab. Keep the labels on the left short: macOS doesn't
+    /// make room for a long one next to radio buttons, and it gets cut off.
+    static let width: CGFloat = 520
+
     var body: some View {
         TabView {
             GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
@@ -22,6 +26,7 @@ private struct Hint: View {
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 360, alignment: .leading)   // leaves room at the edges
     }
 }
 
@@ -61,7 +66,7 @@ struct GeneralSettings: View {
             Hint("Folders where you let Walnut save files. If you forget them, macOS asks again next time.")
         }
         .padding(24)
-        .frame(width: 440)
+        .frame(width: SettingsView.width)
         .onAppear { allowedFolders = FolderAccess.shared.allowedFolders }
     }
 }
@@ -71,9 +76,17 @@ struct ExtractingSettings: View {
     @AppStorage(Preferences.fixedFolderPath) private var fixedFolderPath = ""
     @AppStorage(Preferences.skipsSingleFolder) private var skipsSingleFolder = false
     @AppStorage(Preferences.trashWhenDone) private var trashWhenDone = false
+    @AppStorage(Preferences.browsesOnOpen) private var browsesOnOpen = false
 
     var body: some View {
         Form {
+            Picker("Double-click:", selection: $browsesOnOpen) {
+                Text("Extracts the archive").tag(false)
+                Text("Shows what’s inside").tag(true)
+            }
+            .pickerStyle(.radioGroup)
+            Hint("Also when you drop one on the Dock icon. Archives dropped on the window are always extracted.")
+            Divider().padding(.vertical, 4)
             Picker("Extract to:", selection: destination) {
                 Text("Same folder as the archive").tag(false)
                 Text(fixedFolderPath.isEmpty ? "Another folder…" : folderName).tag(true)
@@ -90,7 +103,7 @@ struct ExtractingSettings: View {
             Hint("Only if everything was extracted.")
         }
         .padding(24)
-        .frame(width: 440)
+        .frame(width: SettingsView.width)
     }
 
     private var folderName: String { FileManager.default.displayName(atPath: fixedFolderPath) }
@@ -140,7 +153,7 @@ struct CreatingSettings: View {
             Hint(compressionHint)
         }
         .padding(24)
-        .frame(width: 440)
+        .frame(width: SettingsView.width)
     }
 
     private var compressionHint: String {

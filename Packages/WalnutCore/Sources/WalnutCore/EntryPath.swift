@@ -61,6 +61,12 @@ func numberedFolderName(_ name: String, _ number: Int) -> String {
     return numberedName((name as NSString).deletingPathExtension, number) + "." + suffix
 }
 
+/// "photo.jpg" becomes "photo 2.jpg".
+func numberedFileName(_ name: String, _ number: Int) -> String {
+    let suffix = (name as NSString).pathExtension
+    return numberedName((name as NSString).deletingPathExtension, number) + (suffix.isEmpty ? "" : "." + suffix)
+}
+
 /// "Name", then "Name 2", "Name 3"…
 func numberedName(_ base: String, _ number: Int) -> String {
     number < 2 ? base : "\(base) \(number)"

@@ -117,6 +117,7 @@ struct LicensesView: View {
 struct HelpView: View {
     static let topics = [
         ("tray.and.arrow.up", "Open an archive", "Drop it on the window or the Dock icon. Its contents appear in a new folder next to it. Nothing is ever replaced."),
+        ("list.bullet.indent", "Look inside an archive", "Right-click it in Finder and choose Services > Browse with Walnut, or choose File > Browse Archive. Drag out what you need, or press Space to preview a file."),
         ("archivebox", "Make an archive", "Drop files or folders that aren’t archives, or choose File > New Archive. ZIP and 7z can have a password."),
         ("cursorarrow.click.2", "Right-click in Finder", "Select files, right-click, and choose Services > Compress with Walnut. If it’s missing, turn it on in System Settings > Keyboard > Keyboard Shortcuts > Services."),
         ("doc.badge.gearshape", "Open archives with a double-click", "In Finder, select an archive and choose File > Get Info. Under “Open with”, pick Walnut and click Change All."),

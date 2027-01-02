@@ -62,6 +62,17 @@ final class InterfaceTests: AppTestCase {
                       "“\(text)” not found in:\n\(describe())", file: file, line: line)
     }
 
+    private func assertNothingIsCutOff(file: StaticString = #filePath, line: UInt = #line) {
+        let inside = window.frame.insetBy(dx: 12, dy: 0)
+        var checked = 0
+        for element in elements() where !element.text.isEmpty && ["AXStaticText", "AXCheckBox", "AXRadioButton", "AXButton"].contains(element.role) {
+            guard let frame = (element.object as AnyObject).accessibilityFrame?(), frame.width > 0 else { continue }
+            checked += 1
+            XCTAssertTrue(frame.minX >= inside.minX && frame.maxX <= inside.maxX, "“\(element.text)” goes past the edge: \(frame) in \(window.frame)", file: file, line: line)
+        }
+        XCTAssertGreaterThan(checked, 3, file: file, line: line)
+    }
+
     private func isEnabled(_ label: String) -> Bool {
         let button = elements().first { $0.role == "AXButton" && $0.text.contains(label) }
         return (button?.object as AnyObject?)?.isAccessibilityEnabled?() ?? false
@@ -174,16 +185,19 @@ final class InterfaceTests: AppTestCase {
     }
 
     func testSettings() async throws {
-        try await show(GeneralSettings().frame(width: 440).fixedSize(), width: 440, height: 330)
+        try await show(GeneralSettings().fixedSize(), width: SettingsView.width, height: 400)
         for text in ["Theme", "Show the result in Finder", "Play a sound", "Keep Walnut open when finished", "Forget All"] { assertShows(text) }
+        assertNothingIsCutOff()
         try snapshot("settings-general")
         window.close()
-        try await show(ExtractingSettings().frame(width: 440).fixedSize(), width: 440, height: 330)
+        try await show(ExtractingSettings().fixedSize(), width: SettingsView.width, height: 400)
         for text in ["Same folder as the archive", "Skip the extra folder", "Move the archive to the Trash"] { assertShows(text) }
+        assertNothingIsCutOff()
         try snapshot("settings-extracting")
         window.close()
-        try await show(CreatingSettings().frame(width: 440).fixedSize(), width: 440, height: 330)
+        try await show(CreatingSettings().fixedSize(), width: SettingsView.width, height: 400)
         for text in ["Format", "Compression", "A good balance."] { assertShows(text) }
+        assertNothingIsCutOff()
         try snapshot("settings-creating")
     }
 

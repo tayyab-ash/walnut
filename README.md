@@ -46,10 +46,11 @@ The project signs without an Apple Developer ID ("ad hoc"), so macOS warns peopl
 
 - **Make Walnut the default:** in Finder, select an archive, choose File > Get Info, pick Walnut under "Open with", then click Change All. Walnut never takes over a file type by itself.
 - **Folder permission:** macOS doesn't let a sandboxed app write next to a file just because you opened it. Walnut asks once per folder and remembers. Allowing a parent folder covers everything inside it.
+- **Look inside:** right-click an archive and choose Services > Browse with Walnut, or use File > Browse Archive… (⇧⌘O). Drag files and folders out to Finder, or select them and click Extract Selected…. Space previews a file, and ⌘F searches.
 - **Compress from Finder:** right-click files or folders and choose Compress with Walnut…, which can be under Services or Quick Actions. If it's missing, move Walnut to Applications and open it once, then check System Settings > Keyboard > Keyboard Shortcuts > Services > Files and Folders.
 - **What a drop does:** files with an archive extension are extracted. Folders, other files, and mixes of both open the New Archive window. Documents such as `.docx` are ZIP files inside, but are compressed like any other file.
 - **Closing by itself:** if you start Walnut by double-clicking an archive or with Compress with Walnut, it closes when the job is done. If you open Walnut yourself, or start using its window, it stays open.
-- **Keyboard:** ⌘O open, ⌘N new archive, ⌘R show in Finder, ⌘. cancel, ⌘K clear finished, ⌘, settings, ⌘? help.
+- **Keyboard:** ⌘O open, ⇧⌘O browse, ⌘N new archive, ⌘R show in Finder, ⌘. cancel, ⌘K clear finished, ⌘, settings, ⌘? help.
 
 ## Settings
 
@@ -62,6 +63,7 @@ Everything starts off, or set to how macOS and Walnut normally behave.
 | Play a sound when everything is finished | One sound for the whole list |
 | Keep Walnut open when finished | Stops Walnut from closing by itself after a job you started from Finder. Without it, Walnut still stays open if anything failed or needs reading |
 | Allowed folders: Forget All | Withdraws every folder permission. macOS asks again next time |
+| Double-click | Extracts the archive, or shows what's inside. Also applies to the Dock icon |
 | Extract to | Next to the archive, or always in one folder |
 | Skip the extra folder when it isn't needed | An archive that holds just one folder gives you that folder, not a folder inside a folder |
 | Move the archive to the Trash afterwards | Only if everything was extracted |
@@ -79,6 +81,15 @@ Everything starts off, or set to how macOS and Walnut normally behave.
 | TAR, TAR.GZ | Yes | n/a |
 
 Walnut tries libarchive first. If that can't handle a 7z or RAR archive, 7-Zip takes over.
+
+## Browsing
+
+- Taking out a few files goes through the same checks as extracting everything. Nothing is replaced: a second `photo.jpg` becomes `photo 2.jpg`.
+- A TAR.GZ has no list of its contents, so Walnut reads all of it first. In many 7z and some RAR archives, files are packed together, and getting one means unpacking the ones before it.
+- Links that lead out of the item you take are left out, and Walnut says how many. A link by itself can't be taken out.
+- 7z and RAR archives are always browsed with 7-Zip, because libarchive would have to unpack a whole 7z just to list it.
+- The window only reads. It can't add, rename or delete files in an archive.
+- Archives with more than 1,000,000 items can only be extracted.
 
 ## Creating
 
@@ -116,13 +127,14 @@ Every archive is treated as hostile.
 - Symlinks are created last, so nothing is ever written through one. Each is then followed step by step to check where it really leads.
 - Walnut stops to ask when the output passes 2 GB and is more than 20 times the size of the archive, or passes 500,000 items. It measures real output, not what the archive claims. It always leaves 256 MB free.
 - setuid, setgid and write access for other users are removed. Devices and pipes are skipped.
-- Passwords are kept in memory only while an archive is being extracted. They are never logged or saved.
+- Passwords are kept in memory only while an archive is being extracted, or until you close the window that shows its contents. They are never logged or saved.
+- Previews are temporary copies in Walnut's own folder. They are deleted when you close the window, or at the next start if Walnut crashed.
 - App Sandbox and Hardened Runtime are on. Walnut has no network access.
 
 ## Code
 
-- `Packages/WalnutCore`: the engine. `CreationTask` makes archives, and `ExtractionTask` opens them. `ArchiveExtractor` is the protocol for decoders. A decoder only reads entries and passes them to `StagingArea`, which does all the checking and writing, so every decoder gets the same protection. They are tried in the order of the `extractors` list in `ExtractionTask`.
-- `App`: the SwiftUI app, queue, settings, folder permissions, and the About and Help windows.
+- `Packages/WalnutCore`: the engine. `CreationTask` makes archives, `ExtractionTask` opens them, and `ListingTask` reads what's in them. `ArchiveExtractor` is the protocol for decoders. A decoder only reads entries and passes them to `StagingArea`, which does all the checking and writing, so every decoder gets the same protection. They are tried in the order of the `extractors` list in `ExtractionTask`.
+- `App`: the SwiftUI app, queue, settings, folder permissions, the browser window, and the About and Help windows. The browser's list is AppKit, because SwiftUI can't drag out several files that don't exist yet.
 - `Resources`: the installer's text, and the logo, made by `Scripts/make-icon.swift` and `Scripts/make-logo.swift`.
 - `Vendor`: pinned versions, licenses, two patches, and `7zip-bridge`, the C interface to 7-Zip.
 
