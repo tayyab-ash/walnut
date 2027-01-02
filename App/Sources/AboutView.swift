@@ -6,12 +6,15 @@ struct AboutView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 104, height: 104)
-                .accessibilityHidden(true)
-            VStack(spacing: 3) {
-                Text("Walnut").font(.title.weight(.semibold))
+            VStack(spacing: 10) {
+                Image("WalnutMark")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 96, height: 96)
+                    .accessibilityHidden(true)
+                Image("Wordmark")
+                    .foregroundStyle(.primary)
+                    .accessibilityLabel("Walnut")
                 Text("Version \(Self.version)")
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)

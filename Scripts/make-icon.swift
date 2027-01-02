@@ -82,7 +82,7 @@ for pixels in [16, 32, 64, 128, 256, 512, 1024] {
     render(pixels, to: "\(assets)/AppIcon.appiconset/icon-\(pixels).png", drawIcon)
 }
 for scale in [1, 2] {
-    render(96 * scale, to: "\(assets)/WalnutMark.imageset/walnut-\(scale)x.png") { c, size in
+    render(128 * scale, to: "\(assets)/WalnutMark.imageset/walnut-\(scale)x.png") { c, size in
         c.scaleBy(x: size / 100, y: size / 100)
         drawWalnut(c)
     }

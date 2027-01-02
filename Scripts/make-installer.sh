@@ -21,16 +21,15 @@ pkgbuild --quiet --root "$WORK/root" --component-plist "$WORK/components.plist" 
   --install-location /Applications --identifier "$ID.pkg" --version "$VERSION" "$WORK/Walnut.pkg"
 
 cp Resources/Installer/*.html LICENSE "$WORK/resources/"
-sips -z 256 256 -s dpiWidth 144 -s dpiHeight 144 App/Assets.xcassets/AppIcon.appiconset/icon-1024.png \
-  --out "$WORK/resources/icon.png" >/dev/null
+cp Resources/Logo/installer-light.png Resources/Logo/installer-dark.png "$WORK/resources/"
 cat > "$WORK/distribution.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
     <title>Walnut</title>
     <welcome file="welcome.html" mime-type="text/html"/>
     <conclusion file="conclusion.html" mime-type="text/html"/>
-    <background file="icon.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
-    <background-darkAqua file="icon.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
+    <background file="installer-light.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
+    <background-darkAqua file="installer-dark.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
     <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
     <allowed-os-versions><os-version min="$MIN"/></allowed-os-versions>

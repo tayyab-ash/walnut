@@ -1,4 +1,7 @@
-# Walnut
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Resources/Logo/logo-dark.png">
+  <img src="Resources/Logo/logo-light.png" alt="Walnut" width="236">
+</picture>
 
 A small macOS app that extracts and creates archives. Drop an archive on the window or the Dock icon, or open it from Finder, and its contents appear in a new folder next to it. Drop anything else, and Walnut offers to compress it.
 
@@ -117,6 +120,7 @@ Every archive is treated as hostile.
 
 - `Packages/WalnutCore`: the engine. `CreationTask` makes archives, and `ExtractionTask` opens them. `ArchiveExtractor` is the protocol for decoders. A decoder only reads entries and passes them to `StagingArea`, which does all the checking and writing, so every decoder gets the same protection. They are tried in the order of the `extractors` list in `ExtractionTask`.
 - `App`: the SwiftUI app, queue, settings, folder permissions, and the About and Help windows.
+- `Resources`: the installer's text, and the logo, made by `Scripts/make-icon.swift` and `Scripts/make-logo.swift`.
 - `Vendor`: pinned versions, licenses, two patches, and `7zip-bridge`, the C interface to 7-Zip.
 
 ### The patches
@@ -205,6 +209,7 @@ Walnut's own code is under the [MIT License](LICENSE). These parts are not:
 | [libarchive](https://libarchive.org) | 3.8.12, with one patch | BSD 2-clause, some files under other permissive terms | Built into the app |
 | [liblzma, from XZ Utils](https://tukaani.org/xz/) | 5.8.5 | BSD Zero Clause | Built into the app, for 7z and ZIP |
 | [7-Zip](https://www.7-zip.org) | 26.07 with one patch, 7z and RAR only | GNU LGPL 2.1 or later, with the unRAR restriction for RAR code | Built into the app, or a separate framework |
+| [Nunito](https://github.com/googlefonts/nunito) | 800 | SIL Open Font License | For the letters of the logo. The font isn't in the app |
 | zlib, bzip2, libiconv, CommonCrypto | Part of macOS | | Used from the system |
 
 Full license texts are in `Vendor/licenses` and inside the app, in `Contents/Resources/licenses`. The RAR and 7z test samples are covered by libarchive's license and aren't part of the app.

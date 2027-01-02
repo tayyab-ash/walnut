@@ -32,10 +32,16 @@ codesign --force --sign - --options runtime --entitlements App/Walnut.entitlemen
 # ---- Checks: never make an installer from a broken app.
 fail() { echo "error: $1" >&2; exit 1; }
 codesign --verify --deep --strict "$APP" || fail "the signature is not valid"
-codesign -dv "$APP" 2>&1 | grep -q 'flags=.*runtime' || fail "Hardened Runtime is off"
-codesign -d --entitlements - "$APP" 2>/dev/null | grep -q app-sandbox || fail "the sandbox is off"
-[[ "$(lipo -archs "$APP/Contents/MacOS/Walnut" | tr ' ' '\n' | sort | xargs)" == "arm64 x86_64" ]] || fail "not built for both processors"
-! otool -L "$APP/Contents/MacOS/Walnut" | tail -n +2 | grep -qE '/opt/homebrew|/usr/local|/Users/' || fail "it depends on something outside the app"
+# Read each answer in full before searching it. With "pipefail", grep -q can
+# stop a command halfway and make a good result look like a failure, or hide one.
+SIGNATURE=$(codesign -dv "$APP" 2>&1)
+ENTITLEMENTS=$(codesign -d --entitlements - "$APP" 2>/dev/null)
+LIBRARIES=$(otool -L "$APP/Contents/MacOS/Walnut" | grep -v '^[^[:space:]]')
+ARCHS=$(lipo -archs "$APP/Contents/MacOS/Walnut" | tr ' ' '\n' | sort | xargs)
+[[ "$SIGNATURE" =~ flags=[^[:space:]]*runtime ]] || fail "Hardened Runtime is off"
+[[ "$ENTITLEMENTS" == *com.apple.security.app-sandbox* ]] || fail "the sandbox is off"
+[[ "$ARCHS" == "arm64 x86_64" ]] || fail "not built for both processors"
+[[ ! "$LIBRARIES" =~ /opt/homebrew|/usr/local|/Users/ ]] || fail "it depends on something outside the app"
 ! grep -rqa "$HOME" "$APP" || fail "it mentions $HOME"
 VERSION=$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")
 grep -q "^## $VERSION " CHANGELOG.md || fail "CHANGELOG.md has nothing about $VERSION"
