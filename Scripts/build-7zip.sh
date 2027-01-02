@@ -104,7 +104,7 @@ cat > "$FW/Versions/A/Resources/Info.plist" <<M
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>app.walnut.SevenZip</string>
+<key>CFBundleIdentifier</key><string>com.tayyabx.walnut.sevenzip</string>
 <key>CFBundleName</key><string>SevenZip</string>
 <key>CFBundleExecutable</key><string>SevenZip</string>
 <key>CFBundlePackageType</key><string>FMWK</string>

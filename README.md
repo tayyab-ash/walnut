@@ -2,6 +2,18 @@
 
 A small macOS app that extracts and creates archives. Drop an archive on the window or the Dock icon, or open it from Finder, and its contents appear in a new folder next to it. Drop anything else, and Walnut offers to compress it.
 
+## Install
+
+With [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask tayyab-ash/tap/walnut
+```
+
+Or download `Walnut-<version>.pkg` from the [releases page](https://github.com/tayyab-ash/walnut/releases/latest) and open it. Apple hasn't checked Walnut, so macOS stops the installer until you allow it. Click Done, go to System Settings > Privacy & Security, scroll down and click Open Anyway.
+
+Walnut needs macOS 13 or later. It never goes online, so it can't tell you about new versions. Homebrew can, with `brew upgrade`. What's new is in the [changelog](CHANGELOG.md).
+
 ## Build
 
 You need a Mac with Xcode 16 or later. Nothing else has to be installed.
@@ -23,7 +35,7 @@ You need a Mac with Xcode 16 or later. Nothing else has to be installed.
 
 ### Signing
 
-The project signs for local use only ("ad hoc"). To share the app, set your team and a Developer ID certificate on the Walnut target, remove the `--options=runtime` signing flag (Xcode adds Hardened Runtime itself once there is a real certificate), then archive and notarize. Before building a version to share, run `Scripts/build-7zip.sh --shared` (see [7-Zip and the LGPL](#7-zip-and-the-lgpl)). Change the placeholder bundle ID `app.walnut.Walnut` first: saved permissions and settings are tied to it.
+The project signs without an Apple Developer ID ("ad hoc"), so macOS warns people before they install it. If you get a Developer ID, set your team and certificate on the Walnut target, remove the `--options=runtime` signing flag (Xcode adds Hardened Runtime itself once there is a real certificate), then archive and notarize.
 
 ## Using it
 
@@ -117,15 +129,44 @@ Every archive is treated as hostile.
 
 Only 7-Zip's 7z and RAR readers and its 7z writer are built. By default they are linked into the app, which is fine for your own use.
 
-7-Zip is under the GNU LGPL, which has conditions when you give the app to others. This is a summary, not legal advice:
+7-Zip is under the GNU LGPL, which has conditions when you give the app to others. This is how Walnut meets them. It's a summary, not legal advice:
 
-- Let users replace the library. `Scripts/build-7zip.sh --shared` builds it as a separate `SevenZip.framework` inside the app. This needs a Developer ID, because Hardened Runtime only loads libraries signed by the same team. An ad hoc signed Release build with the shared version won't launch.
-- Offer the source of the 7-Zip version you ship, including `Vendor/7zip-bridge` and the build script.
-- Keep the license texts and the notice in the About window.
+- Anyone can change 7-Zip and rebuild the app: all of Walnut's source, the build scripts, the patch and `Vendor/7zip-bridge` are in this repository.
+- Every release includes the source of the 7-Zip version it uses.
+- The license texts are in the app, and its About window says that it uses 7-Zip.
+
+With a Developer ID you can also make 7-Zip a separate framework, using `Scripts/build-7zip.sh --shared`. An ad hoc signed app can't load one.
 
 Its RAR code is based on unRAR and may not be used to develop a RAR (WinRAR) compatible archiver.
 
 To update a library, change its version, URL and checksum in `Vendor/versions.env`, then run the build script and the tests.
+
+## Releasing a new version
+
+1. Set the version. This also raises the build number:
+
+   ```bash
+   Scripts/set-version.sh 1.0.1
+   ```
+
+2. Add what's new to `CHANGELOG.md`, and run the tests.
+3. Make the installer. This checks the app and prints the installer's SHA-256:
+
+   ```bash
+   Scripts/release.sh
+   ```
+
+4. Commit, then tag it and publish the files in `build/release`:
+
+   ```bash
+   git tag v1.0.1 && git push origin main v1.0.1
+   gh release create v1.0.1 build/release/* --title "Walnut 1.0.1" --notes "What's new"
+   ```
+
+5. Put the new `version` and `sha256` in `Casks/walnut.rb` in [homebrew-tap](https://github.com/tayyab-ash/homebrew-tap).
+6. Update `src/release.ts` on the website.
+
+Never replace a published installer. Homebrew checks its SHA-256, so make a new version instead.
 
 ## Testing
 
@@ -147,7 +188,7 @@ xcodebuild -project Walnut.xcodeproj -scheme Walnut -destination 'platform=macOS
 
 `MutationTests` feeds scrambled archives to both decoders. Set `WALNUT_MUTATIONS=2000` for a longer run after updating a library.
 
-The large-archive test is skipped unless there is a file named `walnut-big.zip` or `walnut-big.7z` (password `walnut`) in `~/Library/Containers/app.walnut.Walnut/Data/tmp`.
+The large-archive test is skipped unless there is a file named `walnut-big.zip` or `walnut-big.7z` (password `walnut`) in `~/Library/Containers/com.tayyabx.walnut/Data/tmp`.
 
 ## License
 

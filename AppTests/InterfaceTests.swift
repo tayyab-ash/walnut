@@ -212,7 +212,9 @@ final class InterfaceTests: AppTestCase {
 
     func testAboutAndHelp() async throws {
         try await show(AboutView(), width: 380, height: 560)
-        for text in ["Version 1.0 (1)", "libarchive 3.8.12, 7-Zip 26.07 and liblzma 5.8.5", "may not be used to develop a RAR"] { assertShows(text) }
+        let info = try XCTUnwrap(Bundle.main.infoDictionary)
+        let version = "Version \(info["CFBundleShortVersionString"]!) (\(info["CFBundleVersion"]!))"
+        for text in [version, "libarchive 3.8.12, 7-Zip 26.07 and liblzma 5.8.5", "may not be used to develop a RAR"] { assertShows(text) }
         assertShows("Licenses…", role: "AXButton")
         try snapshot("about")
         window.close()
